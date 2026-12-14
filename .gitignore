@@ -3,3 +3,4 @@ memory.json
 __pycache__/
 *.pyc
 .venv/
+table-rag-index.db

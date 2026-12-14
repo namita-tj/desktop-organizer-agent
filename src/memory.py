@@ -7,8 +7,7 @@ from pathlib import Path
 from datetime import datetime
 from src.logger import get_logger
 
-log = get_logger(__name__)
-
+log = get_logger(__name__)n
 MEMORY_FILE = Path(__file__).parent / "memory.json"
 
 DEFAULT_CATEGORIES = [
@@ -18,7 +17,7 @@ DEFAULT_CATEGORIES = [
 
 
 def _load(memory_file=None) -> dict:
-    path  = Path(memory_file) if memory_file else MEMORY_FILE
+    path = Path(memory_file) if memory_file else MEMORY_FILE
     empty = {"patterns": [], "custom_categories": [], "stats": {"total_corrections": 0, "total_lookups": 0}}
     if not path.exists():
         return empty
@@ -32,6 +31,7 @@ def _load(memory_file=None) -> dict:
 
 def _save(memory: dict, memory_file=None) -> None:
     path = Path(memory_file) if memory_file else MEMORY_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w") as f:
         json.dump(memory, f, indent=2)
 
@@ -44,59 +44,94 @@ def _extract_keywords(filename: str) -> set:
 
 
 def lookup(file_obs: dict, memory_file=None) -> dict | None:
-    path   = memory_file or MEMORY_FILE
+    path = memory_file or MEMORY_FILE
     memory = _load(path)
-    memory["stats"]["total_lookups"] += 1
+    memory.setdefault("stats", {"total_corrections": 0, "total_lookups": 0})
+    memory["stats"]["total_lookups"] = memory["stats"].get("total_lookups", 0) + 1
     _save(memory, path)
 
-    patterns = memory["patterns"]
+    patterns = memory.get("patterns", [])
     if not patterns:
         return None
 
-    filename          = file_obs["name"].lower()
-    extension         = file_obs["extension"].lower()
+    filename = file_obs["name"].lower()
+    extension = file_obs["extension"].lower()
     incoming_keywords = _extract_keywords(file_obs["name"])
 
-    best_match = None
-    best_score = 0.0
+    matches = []
 
     for pattern in patterns:
-        score      = 0.0
+        score = 0.0
         match_type = ""
+        keywords = []
 
-        if pattern["filename"].lower() == filename:
-            score      = 0.98
+        pattern_filename = pattern.get("filename", "")
+        pattern_extension = pattern.get("extension", "").lower()
+
+        if pattern_filename.lower() == filename:
+            score = 0.98
             match_type = "exact-filename"
-        elif pattern["extension"].lower() == extension:
-            score      = 0.92
+        elif pattern_extension == extension:
+            score = 0.92
             match_type = "exact-extension"
         else:
-            pattern_keywords = _extract_keywords(pattern["filename"])
-            overlap          = incoming_keywords & pattern_keywords
+            pattern_keywords = _extract_keywords(pattern_filename)
+            overlap = incoming_keywords & pattern_keywords
             if overlap:
-                score      = min(0.5 + (len(overlap) * 0.1), 0.75)
-                match_type = f"keyword-overlap:{','.join(overlap)}"
+                keywords = sorted(overlap)
+                score = min(0.5 + (len(overlap) * 0.1), 0.75)
+                match_type = "keyword-overlap"
 
-        if score > best_score:
-            best_score = score
-            best_match = {
-                "name":       file_obs["name"],
-                "category":   pattern["correct_category"],
-                "confidence": round(score, 2),
-                "reasoning":  f"Learned from past correction ({match_type})",
-                "method":     "memory"
-            }
+        if score:
+            matches.append({
+                "pattern": pattern,
+                "type": match_type,
+                "keywords": keywords,
+                "score": round(score, 2),
+            })
 
-    if best_match and best_match["confidence"] >= 0.6:
-        log.debug("Memory hit for %s -> %s (%.2f)",
-                  file_obs["name"], best_match["category"], best_match["confidence"])
+    if not matches:
+        return None
+
+    matches.sort(key=lambda item: item["score"], reverse=True)
+    best = matches[0]
+    pattern = best["pattern"]
+
+    matched_rule = {
+        "type": best["type"],
+        "pattern_filename": pattern.get("filename", ""),
+        "keywords": best["keywords"] if best["type"] == "keyword-overlap" else [],
+        "score": best["score"],
+        "correction_count": pattern.get("correction_count", 1),
+        "last_updated": pattern.get("last_updated", ""),
+    }
+
+    alternatives = []
+    for alternative in matches[1:]:
+        alternative_pattern = alternative["pattern"]
+        alternatives.append({
+            "category": alternative_pattern.get("correct_category", ""),
+            "score": alternative["score"],
+        })
+
+    if best["score"] >= 0.6:
+        best_match = {
+            "name": file_obs["name"],
+            "category": pattern.get("correct_category", "Unknown"),
+            "confidence": best["score"],
+            "reasoning": f"Learned from past correction ({best['type']})",
+            "method": "memory",
+            "matched_rule": matched_rule,
+            "alternatives": alternatives,
+        }
+        log.debug("Memory hit for %s -> %s (%.2f)", file_obs["name"], best_match["category"], best_match["confidence"])
         return best_match
 
     return None
 
 
 def save_correction(file_obs: dict, correct_category: str, memory_file=None) -> None:
-    path           = memory_file or MEMORY_FILE
+    path = memory_file or MEMORY_FILE
     all_categories = get_all_categories(path)
     if correct_category not in all_categories:
         add_custom_category(correct_category, path)
@@ -106,18 +141,18 @@ def save_correction(file_obs: dict, correct_category: str, memory_file=None) -> 
     for pattern in memory["patterns"]:
         if pattern["filename"].lower() == file_obs["name"].lower():
             pattern["correct_category"] = correct_category
-            pattern["last_updated"]     = datetime.now().isoformat()
+            pattern["last_updated"] = datetime.now().isoformat()
             pattern["correction_count"] = pattern.get("correction_count", 1) + 1
             _save(memory, path)
             log.info("Updated pattern for %s -> %s", file_obs["name"], correct_category)
             return
 
     memory["patterns"].append({
-        "filename":         file_obs["name"],
-        "extension":        file_obs["extension"].lower(),
+        "filename": file_obs["name"],
+        "extension": file_obs["extension"].lower(),
         "correct_category": correct_category,
-        "first_seen":       datetime.now().isoformat(),
-        "last_updated":     datetime.now().isoformat(),
+        "first_seen": datetime.now().isoformat(),
+        "last_updated": datetime.now().isoformat(),
         "correction_count": 1
     })
     memory["stats"]["total_corrections"] += 1
@@ -126,7 +161,7 @@ def save_correction(file_obs: dict, correct_category: str, memory_file=None) -> 
 
 
 def get_all_categories(memory_file=None) -> list:
-    path   = memory_file or MEMORY_FILE
+    path = memory_file or MEMORY_FILE
     memory = _load(path)
     return DEFAULT_CATEGORIES + memory.get("custom_categories", [])
 
@@ -146,10 +181,10 @@ def add_custom_category(name: str, memory_file=None) -> bool:
 
 
 def show_stats(memory_file=None) -> None:
-    path     = memory_file or MEMORY_FILE
-    memory   = _load(path)
+    path = memory_file or MEMORY_FILE
+    memory = _load(path)
     patterns = memory["patterns"]
-    stats    = memory["stats"]
+    stats = memory["stats"]
 
     print("\n-- Memory Stats -----------------------------")
     print(f"  Patterns stored:    {len(patterns)}")

@@ -11,47 +11,46 @@ Requirements:
 """
 
 import json
-import urllib.request
-import urllib.error
+
 import src.memory as _memory
 from src.memory import MEMORY_FILE, lookup
 from src.logger import get_logger
 from src.extractor import extract_text
 from src.entities import extract_entities
+
 log = get_logger(__name__)
 
-# ── Rule-based fallback ────────────────────────────────────────────────────────
+# ── Rule-based fallback ───────────────────────────────────────────────────────
 
 CATEGORIES = {
     "Documents": {
         "extensions": [".pdf", ".docx", ".txt", ".pptx", ".xlsx"],
-        "keywords":   ["resume", "invoice", "notes", "report", "assignment"]
+        "keywords": ["resume", "invoice", "notes", "report", "assignment"],
     },
     "Images": {
         "extensions": [".jpg", ".jpeg", ".png", ".svg", ".webp", ".gif"],
-        "keywords":   ["img", "image", "photo", "screenshot"]
+        "keywords": ["img", "image", "photo", "screenshot"],
     },
     "Code": {
-        "extensions": [".py", ".js", ".java", ".cpp", ".ts", ".rs", ".go",
-                       ".html", ".json", ".yaml", ".yml", ".toml"],
-        "keywords":   ["src", "code", "script", "main", "app"]
+        "extensions": [".py", ".js", ".java", ".cpp", ".ts", ".rs", ".go", ".html", ".json", ".yaml", ".yml", ".toml"],
+        "keywords": ["src", "code", "script", "main", "app"],
     },
     "Archives": {
         "extensions": [".zip", ".rar", ".7z", ".tar", ".gz"],
-        "keywords":   ["archive", "backup"]
+        "keywords": ["archive", "backup"],
     },
     "Installers": {
         "extensions": [".exe", ".msi", ".dmg", ".pkg"],
-        "keywords":   ["setup", "installer"]
+        "keywords": ["setup", "installer"],
     },
     "Videos": {
         "extensions": [".mp4", ".mov", ".avi", ".mkv"],
-        "keywords":   ["video", "clip", "recording"]
+        "keywords": ["video", "clip", "recording"],
     },
     "Audio": {
         "extensions": [".mp3", ".wav", ".flac", ".aac"],
-        "keywords":   ["audio", "music", "sound", "podcast"]
-    }
+        "keywords": ["audio", "music", "sound", "podcast"],
+    },
 }
 
 VALID_CATEGORIES = list(CATEGORIES.keys()) + ["Unknown"]
@@ -59,13 +58,13 @@ VALID_CATEGORIES = list(CATEGORIES.keys()) + ["Unknown"]
 
 def _rule_based_classify(file_obs: dict) -> dict:
     """Rule-based fallback classifier."""
-    name      = file_obs["name"].lower()
+    name = file_obs["name"].lower()
     extension = file_obs["extension"].lower()
 
     best_match = {"category": "Unknown", "confidence": 0.0, "signals": []}
 
     for category, rules in CATEGORIES.items():
-        score   = 0.0
+        score = 0.0
         signals = []
 
         if extension in rules["extensions"]:
@@ -79,26 +78,25 @@ def _rule_based_classify(file_obs: dict) -> dict:
 
         if score > best_match["confidence"]:
             best_match = {
-                "category":   category,
+                "category": category,
                 "confidence": min(score, 1.0),
-                "signals":    signals
+                "signals": signals,
             }
 
     result = {
-        "name":       file_obs["name"],
-        "category":   best_match["category"],
+        "name": file_obs["name"],
+        "category": best_match["category"],
         "confidence": round(best_match["confidence"], 2),
-        "signals":    best_match["signals"],
-        "method":     "rule-based"
+        "signals": best_match["signals"],
+        "method": "rule-based",
     }
-    log.debug("Rule-based: %s → %s (%.2f)", file_obs["name"],
-              result["category"], result["confidence"])
+    log.debug("Rule-based: %s → %s (%.2f)", file_obs["name"], result["category"], result["confidence"])
     return result
 
 
-# ── Ollama LLM classifier ──────────────────────────────────────────────────────
+# ── LangChain Ollama LLM classifier ────────────────────────────────────────────
 
-OLLAMA_URL   = "http://localhost:11434/api/generate"
+OLLAMA_URL = "http://localhost:11434"
 OLLAMA_MODEL = "llama3.2"
 
 PROMPT_TEMPLATE = """You are an enterprise document classifier.
@@ -128,7 +126,8 @@ Respond ONLY with valid JSON:
 
 
 def _build_prompt(file_obs: dict) -> str:
-    size_kb   = round(file_obs.get("size_bytes", 0) / 1024, 1)
+    """Build a backward-compatible prompt string from a file observation."""
+    size_kb = round(file_obs.get("size_bytes", 0) / 1024, 1)
     categories = ", ".join(VALID_CATEGORIES)
 
     return PROMPT_TEMPLATE.format(
@@ -137,55 +136,61 @@ def _build_prompt(file_obs: dict) -> str:
         size_kb=size_kb,
         content=file_obs.get("content", ""),
         entities=json.dumps(file_obs.get("entities", {}), indent=2),
-        categories=categories
+        categories=categories,
     )
+
+
+def _escape_prompt_template(template: str) -> str:
+    """Escape JSON braces while restoring LangChain input variables."""
+    escaped = template.replace("{", "{{").replace("}", "}}")
+    for variable in ("categories", "name", "extension", "size_kb", "content", "entities"):
+        escaped = escaped.replace("{{" + variable + "}}", "{" + variable + "}")
+    return escaped
 
 
 def _call_llm(file_obs: dict) -> dict | None:
-    """Call local Ollama and return parsed JSON, or None on failure."""
-    payload = {
-        "model":   OLLAMA_MODEL,
-        "prompt":  _build_prompt(file_obs),
-        "stream":  False,
-        "format":  "json",
-        "options": {"temperature": 0.1}
-    }
-
-    req = urllib.request.Request(
-        OLLAMA_URL,
-        data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json"},
-        method="POST"
-    )
-
+    """Call local Ollama through a LangChain prompt and JSON-output chain."""
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            data     = json.loads(resp.read())
-            raw_text = data["response"].strip()
-            parsed   = json.loads(raw_text)
+        from langchain_core.output_parsers import JsonOutputParser
+        from langchain_core.prompts import PromptTemplate
+        from langchain_ollama import ChatOllama
 
-            if parsed.get("category") not in VALID_CATEGORIES:
-                log.warning("LLM returned invalid category '%s' for %s - correcting to Unknown",
-                            parsed.get("category"), file_obs["name"])
-                parsed["category"] = "Unknown"
+        size_kb = round(file_obs.get("size_bytes", 0) / 1024, 1)
+        prompt = PromptTemplate(
+            template=_escape_prompt_template(PROMPT_TEMPLATE),
+            input_variables=["categories", "name", "extension", "size_kb", "content", "entities"],
+        )
+        llm = ChatOllama(
+            model=OLLAMA_MODEL,
+            base_url=OLLAMA_URL,
+            temperature=0.1,
+            format="json",
+            client_kwargs={"timeout": 30},
+        )
+        chain = prompt | llm | JsonOutputParser()
 
-            log.debug("LLM: %s -> %s (%.2f)", file_obs["name"],
-                      parsed["category"], parsed.get("confidence", 0))
-            return parsed
+        parsed = chain.invoke({
+            "name": file_obs["name"],
+            "extension": file_obs["extension"],
+            "size_kb": size_kb,
+            "content": file_obs.get("content", ""),
+            "entities": json.dumps(file_obs.get("entities", {}), indent=2),
+            "categories": ", ".join(VALID_CATEGORIES),
+        })
 
-    except urllib.error.URLError:
-        log.warning("Ollama not reachable for %s - is it running? Try: ollama serve",
-                    file_obs["name"])
+        if parsed.get("category") not in VALID_CATEGORIES:
+            log.warning("LLM returned invalid category '%s' for %s - correcting to Unknown", parsed.get("category"), file_obs["name"])
+            parsed["category"] = "Unknown"
+
+        log.debug("LLM: %s -> %s (%.2f)", file_obs["name"], parsed["category"], parsed.get("confidence", 0))
+        return parsed
+
+    except Exception as exc:
+        log.warning("Ollama LangChain call failed for %s: %s", file_obs["name"], exc)
         return None
-    except (json.JSONDecodeError, KeyError) as e:
-        log.warning("Bad response from Ollama for %s: %s", file_obs["name"], e)
-        return None
-    except TimeoutError:
-        log.warning("Ollama timed out for %s", file_obs["name"])
-        return None
 
 
-# ── Public interface ───────────────────────────────────────────────────────────
+# ── Public interface ────────────────────────────────────────────────────────
 
 def classify_file(file_obs: dict) -> dict:
     print(f"  Classifying: {file_obs['name']}")
@@ -198,7 +203,6 @@ def classify_file(file_obs: dict) -> dict:
         content = extract_text(file_obs)
         entities = extract_entities(content) if content else {}
 
-    # Enrich file_obs so the LLM prompt gets content
     enriched_obs = dict(file_obs)
     enriched_obs["content"] = content
     enriched_obs["entities"] = entities
@@ -207,11 +211,11 @@ def classify_file(file_obs: dict) -> dict:
     memory_result = lookup(enriched_obs)
 
     if memory_result:
-        memory_result["entities"]    = entities
+        memory_result["entities"] = entities
         memory_result["is_sensitive"] = entities.get("is_sensitive", False)
         return memory_result
 
-    # ── Layer 2: Ollama LLM ───────────────────────────────────────────────────
+    # ── Layer 2: LangChain Ollama LLM ──────────────────────────────────────────
     llm_result = _call_llm(enriched_obs)
 
     if llm_result:
@@ -221,34 +225,39 @@ def classify_file(file_obs: dict) -> dict:
             log.warning("Correcting invalid LLM category '%s' → Unknown", category)
             category = "Unknown"
 
+        try:
+            confidence = round(float(llm_result.get("confidence", 0.8)), 2)
+            confidence = max(0.0, min(1.0, confidence))
+        except (TypeError, ValueError):
+            confidence = 0.8
+
         return {
             "name": file_obs["name"],
             "category": category,
             "subcategory": llm_result.get("subcategory") or entities.get("document_type", ""),
-            "confidence": round(float(llm_result.get("confidence", 0.8)), 2),
+            "confidence": confidence,
             "reasoning": llm_result.get("reasoning", ""),
             "suggested_filename": llm_result.get("suggested_filename", ""),
             "entities": entities,
             "is_sensitive": entities.get("is_sensitive", False),
-            "method": "llm"
+            "method": "llm",
         }
-
 
     # ── Layer 3: Rule-based fallback ──────────────────────────────────────────
     result = _rule_based_classify(file_obs)
-    result["entities"]    = entities
+    result["entities"] = entities
     result["is_sensitive"] = entities.get("is_sensitive", False)
     return result
 
 
-# ── Quick test ─────────────────────────────────────────────────────────────────
+# ── Quick test ────────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
     samples = [
-        {"name": "resume_final_v3.pdf",     "extension": ".pdf",  "size_bytes": 204800},
-        {"name": "screenshot_2024.png",      "extension": ".png",  "size_bytes": 512000},
-        {"name": "data_pipeline.py",         "extension": ".py",   "size_bytes": 8192},
-        {"name": "project_backup.zip",       "extension": ".zip",  "size_bytes": 1048576},
+        {"name": "resume_final_v3.pdf", "extension": ".pdf", "size_bytes": 204800},
+        {"name": "screenshot_2024.png", "extension": ".png", "size_bytes": 512000},
+        {"name": "data_pipeline.py", "extension": ".py", "size_bytes": 8192},
+        {"name": "project_backup.zip", "extension": ".zip", "size_bytes": 1048576},
         {"name": "random_thing_xyz123.blob", "extension": ".blob", "size_bytes": 1024},
     ]
 
@@ -257,4 +266,3 @@ if __name__ == "__main__":
         print(f"  -> {result['category']} ({result['confidence']}) [{result['method']}]")
         if result.get("reasoning"):
             print(f"     Reason: {result['reasoning']}")
-        print()

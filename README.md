@@ -285,5 +285,5 @@ It reports overall accuracy plus per-category precision, recall, F1 and a confus
 
 - Invoice fields depend on readable text extraction; fields that cannot be found remain `null`.
 - Memory matching by extension is broad: one correction for a `.xyz` file applies to every `.xyz` file at `0.92` confidence.
-- Table-RAG is separate from the normal sorting pipeline and is initially limited to explicit indexing/query commands.
+- Table-RAG remains opt-in and separate from normal sorting. Explicit commands support PDF indexing, document- or corpus-wide queries, and optional embedding, retrieval, reader, and reranking settings; normal sorting does not automatically index or query PDFs.
 - The evaluation set is small. A larger set of real, anonymised files would give a more honest accuracy figure.

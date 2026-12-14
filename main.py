@@ -4,6 +4,7 @@ from src.classifier import classify_file
 from src.actor import act, summarise_actions, undo_last_run, show_audit_log
 from src.memory import save_correction, show_stats, clear_memory, get_all_categories, add_custom_category
 from src.logger import get_logger
+from src.extractor import extract_text
 from src.table_rag import (
     DEFAULT_DB,
     TableRagError,
@@ -12,8 +13,22 @@ from src.table_rag import (
     print_table_rag_result,
     write_table_rag_audit,
 )
+from extractors.invoice import extract_invoice_fields
 
 log = get_logger(__name__)
+
+
+def _attach_invoice_fields(file_obs: dict, classification: dict) -> None:
+    category = str(classification.get("category", "")).strip().casefold()
+    subcategory = str(classification.get("subcategory", "")).strip().casefold()
+    entities = classification.get("entities") or {}
+    document_type = str(entities.get("document_type", "")).strip().casefold()
+
+    if category in {"invoice", "invoices"} or "invoice" in subcategory or (
+        not subcategory and document_type == "invoice"
+    ):
+        invoice_text = extract_text(file_obs, max_chars=20000)
+        classification["invoice_fields"] = extract_invoice_fields(invoice_text)
 
 
 def ask_for_feedback(file_obs: dict, result: dict) -> None:
@@ -78,6 +93,7 @@ def run_agent(
 
     for file_obs in observations:
         result = classify_file(file_obs)
+        _attach_invoice_fields(file_obs, result)
         category = result["category"]
         confidence = result["confidence"]
         method = result["method"]

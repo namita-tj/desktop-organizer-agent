@@ -14,6 +14,8 @@ Pass criteria:
     10. Destination dir is created if it doesn't exist
 """
 
+import json
+
 import pytest
 from unittest.mock import patch
 from src.actor import act, summarise_actions
@@ -101,6 +103,27 @@ class TestMove:
         assert "source" in result
         assert "destination" in result
         assert "message" in result
+
+    def test_move_audit_includes_invoice_fields(self, desktop, pdf_file):
+        tmp_path, _ = desktop
+        invoice_fields = {
+            "vendor": "Acme Corp",
+            "invoice_id": "INV-42",
+            "total_amount": 250.0,
+            "vat_rate": 0.1,
+            "due_date": "30/12/2026",
+            "currency": "USD",
+        }
+
+        act(
+            pdf_file,
+            "Documents",
+            dry_run=False,
+            classification={"method": "llm", "invoice_fields": invoice_fields},
+        )
+
+        entry = json.loads((tmp_path / "moves.log").read_text(encoding="utf-8"))
+        assert entry["invoice_fields"] == invoice_fields
 
 
 # ── Collision handling ─────────────────────────────────────────────────────────

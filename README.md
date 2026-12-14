@@ -61,7 +61,7 @@ Found 3 file(s).
 - **Safe by default:** nothing moves without `--move`, files below the confidence threshold are skipped, and duplicate filenames get a timestamp instead of being overwritten.
 - **Audit trail and undo:** every move is written as a JSON Lines audit entry, and `--undo` reverses the last run (running it again is a safe no-op).
 - **Sensitive-document flag:** documents that look sensitive (SSN-like numbers, passport numbers, IBAN, "patient", "confidential", "privileged") are marked in the output and the audit log.
-- **Invoice field extraction:** a standalone module pulls vendor, invoice ID, total, VAT rate, due date and currency from invoice text. It handles OCR noise and both EU (`€29.155,00`) and US (`$29,155.00`) number formats.
+- **Invoice field extraction:** files classified as invoices are enriched with vendor, invoice ID, total, VAT rate, due date and currency. These fields are included in the move audit entry. Extraction handles OCR noise and both EU (`€29.155,00`) and US (`$29,155.00`) number formats.
 - **Table-RAG queries:** selected PDFs can be indexed and queried with a separate table-rag Python 3.11+ installation. Answers include document/page/table/row provenance and are appended to `logs/table-rag.log`.
 
 ---
@@ -96,9 +96,11 @@ Default categories: Documents, Images, Code, Archives, Installers, Videos, Audio
                                      from extractor.py + entities.py
                    3. rule-based     extension and keyword fallback
    │
+   └─ invoice classification → extractors/invoice.py → structured invoice fields
+   │
    ▼
  actor.py        → moves the file to <folder>/Organised/<Category>/
-                   and writes an audit entry to logs/moves.log
+                   and writes classification and invoice fields to logs/moves.log
 
  selected PDF
    │
@@ -116,7 +118,7 @@ Default categories: Documents, Images, Code, Archives, Installers, Videos, Audio
 | `src/actor.py` | Moves files, handles collisions, writes the audit log, supports undo |
 | `src/table_rag.py` | Thin subprocess adapter for table-rag indexing and table-grounded queries |
 | `src/logger.py` | Central logging to console and a rotating log file |
-| `extractors/invoice.py` | Structured invoice field extraction (standalone, not yet wired into the pipeline) |
+| `extractors/invoice.py` | Extracts structured invoice fields for invoice-classified files |
 
 ---
 
@@ -209,6 +211,14 @@ Every move is appended to `logs/moves.log` as one JSON object per line:
   "operator": "llm",
   "reasoning": "Invoice with INV id and due date",
   "entities": { "amounts": ["EUR 1250.00"], "dates": ["30/12/2026"], "references": ["INV-2026"] },
+  "invoice_fields": {
+    "vendor": "Acme Ltd",
+    "invoice_id": "INV-2026",
+    "total_amount": 1250.0,
+    "vat_rate": 0.2,
+    "due_date": "30/12/2026",
+    "currency": "EUR"
+  },
   "is_sensitive": false
 }
 ```
@@ -262,7 +272,7 @@ It reports overall accuracy plus per-category precision, recall, F1 and a confus
 
 ## 🔭 Limitations and Next Steps
 
-- The invoice extractor is tested but not yet connected to the main pipeline. The next step is to run it on files classified as invoices and attach the fields to the audit entry.
+- Invoice fields depend on readable text extraction; fields that cannot be found remain `null`.
 - Memory matching by extension is broad: one correction for a `.xyz` file applies to every `.xyz` file at `0.92` confidence.
 - Table-RAG is separate from the normal sorting pipeline and is initially limited to explicit indexing/query commands.
 - The evaluation set is small. A larger set of real, anonymised files would give a more honest accuracy figure.

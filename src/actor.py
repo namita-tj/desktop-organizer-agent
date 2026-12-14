@@ -71,6 +71,8 @@ def _build_audit_entry(
             "entities":           classification.get("entities", {}),
             "is_sensitive":       classification.get("is_sensitive", False),
         })
+        if "invoice_fields" in classification:
+            entry["invoice_fields"] = classification["invoice_fields"]
 
     return entry
 

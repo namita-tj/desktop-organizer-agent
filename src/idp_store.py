@@ -62,6 +62,11 @@ def load_extractions() -> list[dict]:
     return list(latest.values())
 
 
+def all_extractions() -> list[dict]:
+    """Every extraction record ever written, oldest first (duplicate detection needs all of them)."""
+    return _read("extractions.jsonl")
+
+
 def append_review(entry: dict) -> dict:
     return _append("review_queue.jsonl", entry)
 

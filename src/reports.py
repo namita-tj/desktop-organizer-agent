@@ -24,7 +24,8 @@ KEY_FIGURE = {"invoice": "total_amount", "receipt": "total_amount", "bank_statem
 
 EXPORT_COLUMNS = [
     "name", "path", "vendor", "invoice_id", "due_date", "currency", "net_amount", "vat_rate", "vat_amount",
-    "total_amount", "line_items", "reconciliation", "confidence", "needs_review", "reviewed_by", "review_reasons",
+    "total_amount", "line_items", "reconciliation", "confidence", "needs_review", "reviewed_by", "duplicate_of",
+    "review_reasons",
 ]
 
 
@@ -46,6 +47,7 @@ def document_rows() -> list[dict]:
             "check": status,
             "confidence": record.get("confidence"),
             "needs_review": record.get("needs_review", False),
+            "duplicate_of": ", ".join(d["name"] for d in record.get("duplicates", [])),
             "path": record.get("path"),
         })
     return sorted(rows, key=lambda r: (r["doc_type"], r["name"] or ""))
@@ -73,6 +75,7 @@ def invoice_rows() -> list[dict]:
             "confidence": record.get("confidence"),
             "needs_review": record.get("needs_review", False),
             "reviewed_by": record.get("reviewed_by"),
+            "duplicate_of": ", ".join(d["name"] for d in record.get("duplicates", [])),
             "review_reasons": "; ".join(record.get("review_reasons") or []),
         })
     return rows
@@ -147,7 +150,7 @@ def print_report(name: str, rows: list[dict]) -> None:
     if name == "invoices":
         columns = ["name", "vendor", "invoice_id", "currency", "total_amount", "reconciliation", "needs_review"]
     if name == "documents":
-        columns = ["name", "doc_type", "key_figure", "value", "currency", "check", "needs_review"]
+        columns = ["name", "doc_type", "key_figure", "value", "currency", "check", "needs_review", "duplicate_of"]
     widths = {c: min(32, max(len(c), *(len(_fmt(r.get(c))) for r in rows))) for c in columns}
     print("  " + "  ".join(c.ljust(widths[c]) for c in columns))
     for row in rows:

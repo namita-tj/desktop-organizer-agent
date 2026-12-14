@@ -27,7 +27,7 @@ def observe_desktop(path=None) -> list:
     log.info("Scanning: %s", scan_path)
     observations = []
 
-    for item in scan_path.iterdir():
+    for item in sorted(scan_path.iterdir(), key=lambda p: p.name.casefold()):  # same order on every run
         if not item.is_file():
             log.debug("Skipping non-file: %s", item.name)
             continue

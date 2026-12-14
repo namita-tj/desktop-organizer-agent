@@ -129,6 +129,7 @@ class DocSchema:
     validators: list[str]
     derive: list[str]
     sensitive: bool = False
+    duplicate_keys: list[list[str]] = field(default_factory=list)
 
     @property
     def required(self) -> list[str]:
@@ -181,6 +182,7 @@ def _schema_from_dict(data: dict) -> DocSchema:
         validators=list(data.get("validators", [])),
         derive=list(data.get("derive", [])),
         sensitive=bool(data.get("sensitive", False)),
+        duplicate_keys=[list(k) for k in data.get("duplicate_keys", [])],
     )
 
 
@@ -195,8 +197,9 @@ def load_schemas() -> dict[str, DocSchema]:
         unknown = [name for name in schema.checks if name not in CHECKS]
         unknown += [name for name in schema.validators if name not in VALIDATORS]
         unknown += [name for name in schema.derive if name not in DERIVATIONS]
+        unknown += [name for key in schema.duplicate_keys for name in key if name not in schema.fields]
         if unknown:
-            raise ValueError(f"{path.name}: unknown check/validator/derivation {unknown}")
+            raise ValueError(f"{path.name}: unknown check/validator/derivation/field {unknown}")
         schemas[schema.doc_type] = schema
     return schemas
 

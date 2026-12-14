@@ -12,6 +12,7 @@ Metrics
 * **line items**: is the number of line items (or transactions) right?
 * **checks**: on clean documents, how often the arithmetic could be verified ("ok")
 * **error detection**: on documents with an injected error, how often review was triggered
+* **duplicates**: copies and re-sent documents caught, and clean documents wrongly flagged
 * **review routing**: precision and recall of ``needs_review`` against what a human would want
 * **baseline**: the same fields from text-only regex, to show what the tables add
 
@@ -86,7 +87,7 @@ def _pipeline():
     return main, engine, extract_invoice_fields, classify_file, extract_text
 
 
-def process(path: Path, with_llm: bool) -> dict:
+def process(path: Path, with_llm: bool, history: list[dict] | None = None) -> dict:
     main, engine, _, classify_file, _ = _pipeline()
     file_obs = {"name": path.name, "path": str(path), "extension": path.suffix.lower(),
                 "size_bytes": path.stat().st_size}
@@ -101,6 +102,7 @@ def process(path: Path, with_llm: bool) -> dict:
                 classifier._call_llm = original
         main._attach_invoice_fields(file_obs, classification)
         main._attach_document_fields(file_obs, classification)
+        main._attach_duplicates(file_obs, classification, history=history if history is not None else [])
 
     predicted_type = main.document_type(classification) or "unknown"
     if "invoice_extraction" in classification:
@@ -120,6 +122,10 @@ def process(path: Path, with_llm: bool) -> dict:
         "needs_review": bool(record and record["needs_review"]),
         "review_reasons": record["review_reasons"] if record else [],
         "confidence": record["confidence"] if record else None,
+        "duplicate_of": [d["name"] for d in (record or {}).get("duplicates", [])],
+        "history_entry": {"name": path.name, "path": str(path), "sha256": classification.get("file_sha256"),
+                          "doc_type": record.get("doc_type", "invoice") if record else None,
+                          "fields": record["fields"] if record else {}},
     }
 
 
@@ -171,6 +177,11 @@ def score(rows: list[dict]) -> dict:
             sum(all(o in ("correct", "absent") for o in r["field_outcomes"].values()) for r in rows), len(rows)),
         "line_item_count_correct": _ratio(sum(r["line_items_predicted"] == r["line_items"] for r in rows), len(rows)),
         "clean_documents_verified": _ratio(sum(r["status"] == "ok" for r in clean), len(clean)),
+        "duplicates_caught": _ratio(sum(bool(r["duplicate_of"]) for r in rows
+                                        if str(r["injected_error"]).startswith("duplicate")),
+                                    sum(str(r["injected_error"]).startswith("duplicate") for r in rows)),
+        "false_duplicate_flags": sum(bool(r["duplicate_of"]) for r in rows
+                                     if not str(r["injected_error"]).startswith("duplicate")),
         "injected_errors_detected": _ratio(sum(r["needs_review"] for r in injected), len(injected)),
         "review_precision": _ratio(tp, tp + fp),
         "review_recall": _ratio(tp, tp + fn),
@@ -178,12 +189,22 @@ def score(rows: list[dict]) -> dict:
     }
 
 
-def evaluate(corpus: Path, with_llm: bool = False, exclude_formats: tuple[str, ...] = ()) -> dict:
+def evaluate(corpus: Path, with_llm: bool = False, exclude_formats: tuple[str, ...] = (),
+             allow_unverified: bool = False) -> dict:
     from src.tables import clear_cache
     import src.memory as memory
 
-    labels = json.loads((corpus / "labels.json").read_text(encoding="utf-8"))
-    rows = []
+    labels_file = corpus / "labels.json"
+    if not labels_file.exists():
+        raise SystemExit(f"{labels_file} not found. For your own documents, run: python -m benchmark.label {corpus}")
+    labels = json.loads(labels_file.read_text(encoding="utf-8"))
+    unverified = [label["file"] for label in labels if label.get("verified") is False]
+    if unverified and not allow_unverified:
+        raise SystemExit(f"{len(unverified)} label(s) are not verified yet ({', '.join(unverified[:5])}...). "
+                         "Check each against its document and set \"verified\": true, so the benchmark does not "
+                         "grade the pipeline against its own guesses. (--allow-unverified overrides this.)")
+    rows: list[dict] = []
+    history: list[dict] = []  # what the agent has already seen, for duplicate detection
     started = time.perf_counter()
     with tempfile.TemporaryDirectory() as tmp:
         original_memory, memory.MEMORY_FILE = memory.MEMORY_FILE, Path(tmp) / "memory.json"  # no learned rules
@@ -193,7 +214,8 @@ def evaluate(corpus: Path, with_llm: bool = False, exclude_formats: tuple[str, .
                     continue
                 clear_cache()
                 path = corpus / label["file"]
-                result = process(path, with_llm)
+                result = process(path, with_llm, history)
+                history.append(result["history_entry"])
                 truth = label["truth"]
                 rows.append({
                     **{k: label[k] for k in ("file", "doc_type", "lang", "fmt", "layout", "injected_error",
@@ -204,6 +226,7 @@ def evaluate(corpus: Path, with_llm: bool = False, exclude_formats: tuple[str, .
                     "review_reasons": result["review_reasons"],
                     "confidence": result["confidence"],
                     "line_items_predicted": result["line_items"],
+                    "duplicate_of": result["duplicate_of"],
                     "field_outcomes": compare_fields(truth, result["fields"]),
                     "baseline_outcomes": compare_fields(truth, baseline(path, label["doc_type"])),
                     "predicted": {k: result["fields"].get(k) for k in truth},
@@ -267,6 +290,8 @@ def to_markdown(result: dict) -> str:
         f"| Line-item count correct | {_pct(o['line_item_count_correct'])} |",
         f"| Clean documents arithmetically verified | {_pct(o['clean_documents_verified'])} |",
         f"| Injected errors caught (sent to review) | {_pct(o['injected_errors_detected'])} |",
+        f"| Duplicates caught / false duplicate flags | {_pct(o['duplicates_caught'])} / "
+        f"{o['false_duplicate_flags']} |",
         f"| Review precision / recall | {_pct(o['review_precision'])} / {_pct(o['review_recall'])} |",
         "",
     ]
@@ -296,6 +321,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--with-llm", action="store_true", help="let the classifier call Ollama")
     parser.add_argument("--exclude-format", action="append", default=[],
                         help="skip a format, e.g. pdf_borderless (repeatable)")
+    parser.add_argument("--allow-unverified", action="store_true",
+                        help="score against labels not yet checked by a person (not a real measurement)")
     parser.add_argument("--out", default=str(RESULTS_DIR), help="where to write latest.json / latest.md")
     parser.add_argument("--min-field-accuracy", type=float)
     parser.add_argument("--min-error-detection", type=float)
@@ -306,9 +333,12 @@ def main(argv: list[str] | None = None) -> int:
         corpus = Path(args.corpus) if args.corpus else Path(tmp)
         if not args.corpus:
             build_corpus(corpus, n=args.n, seed=args.seed)
-        result = evaluate(corpus, with_llm=args.with_llm, exclude_formats=tuple(args.exclude_format))
+        result = evaluate(corpus, with_llm=args.with_llm, exclude_formats=tuple(args.exclude_format),
+                          allow_unverified=args.allow_unverified)
 
     out = Path(args.out)
+    if args.corpus and args.out == str(RESULTS_DIR):
+        out = Path(args.corpus) / "results"  # keep real-document results next to the documents
     out.mkdir(parents=True, exist_ok=True)
     (out / "latest.json").write_text(json.dumps(result, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
     markdown = to_markdown(result)

@@ -42,3 +42,7 @@ line_items:
 
 checks: [bank_balance]
 validators: [iban]
+
+duplicate_keys:
+  - [iban, statement_period]
+  - [opening_balance, closing_balance, statement_period]

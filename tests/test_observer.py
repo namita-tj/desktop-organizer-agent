@@ -133,3 +133,11 @@ def test_mixed_desktop_only_returns_valid_files(tmp_path):
     assert "essay.docx" in names
     assert "app.py" in names
     assert len(results) == 2
+
+def test_files_come_back_in_name_order(tmp_path):
+    """Runs are reproducible: the same folder is always processed in the same order."""
+    desktop = tmp_path / "Desktop"
+    desktop.mkdir()
+    for name in ("b.txt", "C.txt", "a_copy.txt", "a.txt"):
+        (desktop / name).write_text("x")
+    assert [r["name"] for r in observe_desktop(path=desktop)] == ["a.txt", "a_copy.txt", "b.txt", "C.txt"]

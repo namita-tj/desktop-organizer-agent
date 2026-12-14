@@ -258,7 +258,7 @@ Table-RAG queries are appended separately to `logs/table-rag.log` with the quest
 pytest tests/ -v
 ```
 
-Unit tests cover the observer, classifier, memory, actor (including undo), extractor, entities, `--path` wiring, the invoice extractor and the table-rag subprocess adapter. GitHub Actions runs them on every push (Python 3.10). The tests don't require Ollama or table-rag; external calls are mocked.
+Unit tests cover the observer, classifier, memory, actor (including undo and audit entries), extractor, entities, `--path` wiring, invoice field extraction and its integration into the move audit, and the table-rag subprocess adapter. GitHub Actions runs them on every push (Python 3.10). The tests don't require Ollama or table-rag; external calls are mocked.
 
 There is also a small classification evaluation on a labelled set of 42 example filenames:
 

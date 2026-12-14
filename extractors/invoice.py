@@ -28,7 +28,8 @@ def _clean(text: str) -> str:
     text = text.replace("\n", " ").replace("\r", " ")
     text = re.sub(r"\s+", " ", text)
 
-    # Conservative OCR substitutions: labels only, never entire numeric values.
+    # Normalize repeated OCR separators and common OCR substitutions in labels.
+    text = re.sub(r"[:：]{2,}", ":", text)
     text = re.sub(r"INVOlCE", "Invoice", text, flags=re.IGNORECASE)
     text = re.sub(r"\bT0tal\b", "Total", text, flags=re.IGNORECASE)
     text = re.sub(r"\bn0\b", "No", text, flags=re.IGNORECASE)
@@ -111,12 +112,12 @@ def extract_vat_rate(text: str) -> Optional[float]:
 
 
 def extract_due_date(text: str) -> Optional[str]:
-    """Extract a due/payable date in a simple numeric date format."""
+    """Extract a due/payable date in a numeric date format."""
     date = r"(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4})"
     patterns = [
-        r"Due\s+Date\s*[:\-]?\s*" + date,
-        r"Payable\s+By\s*[:\-]?\s*" + date,
-        r"Payment\s+Due\s*[:\-]?\s*" + date,
+        r"Due\s+Date\s*[:\-]{0,3}\s*" + date,
+        r"Payable\s+By\s*[:\-]{0,3}\s*" + date,
+        r"Payment\s+Due\s*[:\-]{0,3}\s*" + date,
     ]
     return _first_match(patterns, text, re.IGNORECASE)
 

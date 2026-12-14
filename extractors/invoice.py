@@ -71,30 +71,42 @@ def _empty_fields() -> dict:
     return InvoiceOutput().model_dump()
 
 
+_VENDOR_STOP = (r"(?=\n|\s{2,}|\d|\s\||Invoice|Rechnung|Total|VAT|Due|F[äa]llig|Description|Bezeichnung"
+                r"|\bItem\b|\bPos\b|$)")
+
+
 def extract_vendor(text: str) -> Optional[str]:
+    name = r"([A-Za-zÄÖÜäöüß][\w &.,]+?)"
     patterns = [
-        r'[Vv]endor[:\-\s]+([A-Za-z][\w\s&.,]+?)(?=\s{2,}|\d|Invoice|Total|VAT|Due|$)',
-        r'[Ss]upplier[:\-\s]+([A-Za-z][\w\s&.,]+?)(?=\s{2,}|\d|Invoice|Total|VAT|Due|$)',
-        r'[Ff]rom[:\-\s]+([A-Za-z][\w\s&.,]+?)(?=\s{2,}|\d|Invoice|Total|VAT|Due|$)',
-        r'[Bb]ill\s+[Ff]rom[:\-\s]+([A-Za-z][\w\s&.,]+?)(?=\s{2,}|\d|Invoice|Total|VAT|Due|$)',
+        r"[Vv]endor[:\-\s]+" + name + _VENDOR_STOP,
+        r"[Ss]upplier[:\-\s]+" + name + _VENDOR_STOP,
+        r"(?:Lieferant|Rechnungssteller)[:\-\s]+" + name + _VENDOR_STOP,
+        r"[Ff]rom[:\-\s]+" + name + _VENDOR_STOP,
+        r"[Bb]ill\s+[Ff]rom[:\-\s]+" + name + _VENDOR_STOP,
     ]
     result = _first_match(patterns, text, re.IGNORECASE)
     return result.strip() if result else None
 
 
+_ID = r"([A-Z0-9][\w\-/]*\d[\w\-/]*)"  # an invoice number contains at least one digit
+
+
 def extract_invoice_id(text: str) -> Optional[str]:
     patterns = [
-        r"\b(INV[-\s]?\d{3,})\b",
-        r"[Ii]nvoice\s+[Nn]o\.?(?:\s*[:\-])?\s*([A-Z0-9][\w\-]+)",
-        r"[Ii]nvoice\s*#\s*([A-Z0-9][\w\-]+)",
-        r"[Ii]nvoice[:\-]\s*([A-Z0-9][\w\-]+)",
+        r"\b(INV[-\s]?\d{3,}(?:[-/][A-Z0-9]+)*)\b",
+        r"[Ii]nvoice\s+[Nn]o\.?(?:\s*[:\-])?\s*" + _ID,
+        r"Rechnungs(?:nummer|-?nr\.?)\s*[:\-]?\s*" + _ID,
+        r"Rechnung\s+Nr\.?\s*[:\-]?\s*" + _ID,
+        r"[Ii]nvoice\s*#\s*" + _ID,
+        r"[Ii]nvoice[:\-]\s*" + _ID,
     ]
     return _first_match(patterns, text, re.IGNORECASE)
 
 
 def extract_total_amount(text: str) -> Optional[float]:
     label_patterns = [
-        r"(?:Total\s+Due|Grand\s+Total|Amount\s+Due|Total\s+Amount|Total)[:\-\s]+[€$£]?\s*([\d.,]+)",
+        r"\b(?:Total\s+Due|Grand\s+Total|Amount\s+Due|Total\s+Amount|Total)\b[:\-\s]+[€$£]?\s*([\d.,]+)",
+        r"\b(?:Gesamtbetrag|Rechnungsbetrag|Endbetrag|Zu\s+zahlen)\b[:\-\s]+[€$£]?\s*([\d.,]+)",
         r"[€$£]\s*([\d.,]+)",
     ]
     raw = _first_match(label_patterns, text, re.IGNORECASE)
@@ -118,6 +130,8 @@ def extract_due_date(text: str) -> Optional[str]:
         r"Due\s+Date\s*[:\-]{0,3}\s*" + date,
         r"Payable\s+By\s*[:\-]{0,3}\s*" + date,
         r"Payment\s+Due\s*[:\-]{0,3}\s*" + date,
+        r"F[äa]llig(?:\s+am|keitsdatum)?\s*[:\-]{0,3}\s*" + date,
+        r"Zahlbar\s+bis\s*[:\-]{0,3}\s*" + date,
     ]
     return _first_match(patterns, text, re.IGNORECASE)
 
@@ -179,8 +193,9 @@ def extract_invoice_fields(text: str, use_llm: bool = False) -> dict:
         return _empty_fields()
 
     cleaned = _clean(text)
+    by_line = "\n".join(re.sub(r"[ \t]+", " ", line).strip() for line in text.splitlines())
     result = {
-        "vendor": extract_vendor(cleaned),
+        "vendor": extract_vendor(by_line) or extract_vendor(cleaned),
         "invoice_id": extract_invoice_id(cleaned),
         "total_amount": extract_total_amount(cleaned),
         "vat_rate": extract_vat_rate(cleaned),

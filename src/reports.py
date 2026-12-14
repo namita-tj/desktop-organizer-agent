@@ -1,7 +1,7 @@
 """
 reports.py — Reports and exports across every processed invoice.
 
-Reads ``extractions.jsonl`` (written by the organiser for each invoice, in dry runs too),
+Reads ``extractions.jsonl`` (written by the organiser for each extracted document, in dry runs too),
 so the numbers come from the same table-grounded, reconciled extraction the audit trail
 shows. Questions that need the documents themselves go to table-rag with
 ``--table-rag-ask-corpus``.
@@ -16,7 +16,11 @@ from pathlib import Path
 
 from src.idp_store import load_extractions, pending_reviews
 
-REPORTS = ("invoices", "spend-by-vendor", "vat-summary", "review")
+REPORTS = ("documents", "invoices", "spend-by-vendor", "vat-summary", "review")
+
+# The figure that best summarises each document type in the documents report.
+KEY_FIGURE = {"invoice": "total_amount", "receipt": "total_amount", "bank_statement": "closing_balance",
+              "payslip": "net_pay"}
 
 EXPORT_COLUMNS = [
     "name", "path", "vendor", "invoice_id", "due_date", "currency", "net_amount", "vat_rate", "vat_amount",
@@ -24,9 +28,34 @@ EXPORT_COLUMNS = [
 ]
 
 
+def document_rows() -> list[dict]:
+    """Every extracted document, whatever its type."""
+    rows = []
+    for record in load_extractions():
+        fields = record.get("fields") or {}
+        doc_type = record.get("doc_type", "invoice")
+        key = KEY_FIGURE.get(doc_type)
+        status = record.get("status") or (record.get("reconciliation") or {}).get("status")
+        rows.append({
+            "name": record.get("name"),
+            "doc_type": doc_type,
+            "key_figure": key,
+            "value": fields.get(key) if key else None,
+            "currency": fields.get("currency"),
+            "line_items": len(record.get("line_items") or []),
+            "check": status,
+            "confidence": record.get("confidence"),
+            "needs_review": record.get("needs_review", False),
+            "path": record.get("path"),
+        })
+    return sorted(rows, key=lambda r: (r["doc_type"], r["name"] or ""))
+
+
 def invoice_rows() -> list[dict]:
     rows = []
     for record in load_extractions():
+        if record.get("doc_type", "invoice") != "invoice":
+            continue
         fields = record.get("fields") or {}
         rows.append({
             "name": record.get("name"),
@@ -79,11 +108,14 @@ def vat_summary(rows: list[dict] | None = None) -> list[dict]:
 
 
 def review_rows() -> list[dict]:
-    return [{"name": r.get("name"), "path": r.get("path"), "reasons": "; ".join(r.get("reasons") or []),
+    return [{"name": r.get("name"), "doc_type": r.get("doc_type", "invoice"), "path": r.get("path"),
+             "reasons": "; ".join(r.get("reasons") or []),
              "timestamp": r.get("timestamp", "")[:19]} for r in pending_reviews()]
 
 
 def build_report(name: str) -> list[dict]:
+    if name == "documents":
+        return document_rows()
     if name == "invoices":
         return invoice_rows()
     if name == "spend-by-vendor":
@@ -114,6 +146,8 @@ def print_report(name: str, rows: list[dict]) -> None:
     columns = list(rows[0].keys())
     if name == "invoices":
         columns = ["name", "vendor", "invoice_id", "currency", "total_amount", "reconciliation", "needs_review"]
+    if name == "documents":
+        columns = ["name", "doc_type", "key_figure", "value", "currency", "check", "needs_review"]
     widths = {c: min(32, max(len(c), *(len(_fmt(r.get(c))) for r in rows))) for c in columns}
     print("  " + "  ".join(c.ljust(widths[c]) for c in columns))
     for row in rows:

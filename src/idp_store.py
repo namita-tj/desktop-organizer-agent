@@ -55,8 +55,9 @@ def load_extractions() -> list[dict]:
     """Latest record per document (a re-run or a move replaces the earlier record)."""
     latest: dict[str, dict] = {}
     for record in _read("extractions.jsonl"):
+        record.setdefault("doc_type", "invoice")  # records written before other types existed
         fields = record.get("fields") or {}
-        key = f"{record.get('name')}|{fields.get('invoice_id') or ''}"
+        key = f"{record.get('name')}|{record['doc_type']}|{fields.get('invoice_id') or ''}"
         latest[key] = record
     return list(latest.values())
 

@@ -246,6 +246,12 @@ def classify_file(file_obs: dict) -> dict:
     rule_result["entities"] = entities
     if content_signals["document_type"] != "unknown":
         rule_result["subcategory"] = content_signals["document_type"]
+        if rule_result["category"] == "Unknown":
+            # e.g. a bank's CSV export: the extension says nothing, the content says statement
+            rule_result["category"] = "Documents"
+            rule_result["confidence"] = 0.7
+            rule_result["signals"] = rule_result.get("signals", []) + [f"content:{content_signals['document_type']}"]
+            evidence["candidates"][0].update(category="Documents", confidence=0.7)
     rule_result["is_sensitive"] = content_signals["is_sensitive"]
     rule_result["evidence"] = evidence
     return rule_result

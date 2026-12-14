@@ -83,6 +83,18 @@ def _build_audit_entry(
                 "review_reasons": record.get("review_reasons", []),
                 "line_items": len(record.get("line_items", [])),
             }
+        if "document_extraction" in classification:
+            record = classification["document_extraction"]
+            entry["document_fields"] = record.get("fields", {})
+            entry["document_check"] = {
+                "doc_type": record.get("doc_type"),
+                "status": record.get("status"),
+                "confidence": record.get("confidence"),
+                "needs_review": record.get("needs_review", False),
+                "reviewed_by": record.get("reviewed_by"),
+                "review_reasons": record.get("review_reasons", []),
+                "line_items": len(record.get("line_items", [])),
+            }
 
     return entry
 

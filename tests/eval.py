@@ -1,5 +1,5 @@
 """
-eval.py — Enterprise KPI evaluation system for Desktop Organiser Agent.
+eval.py — Enterprise KPI evaluation system for the Local IDP Agent.
 
 Adds:
 - Accuracy

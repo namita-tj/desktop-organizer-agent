@@ -1,9 +1,8 @@
 """
 invoice.py — Extract structured invoice fields from raw document text.
 
-Designed for real-world invoice text from PDFs, DOCX and OCR. Regex extraction
-provides deterministic, offline results; the optional LangChain Ollama chain can
-fill missing fields and all responses are validated with Pydantic.
+Regex extraction is deterministic and offline. LangChain can optionally improve
+missing fields, but the public result is always validated through Pydantic.
 """
 
 import re
@@ -23,18 +22,21 @@ class InvoiceOutput(BaseModel):
     currency: Optional[str] = None
 
 
-# ── Helpers ────────────────────────────────────────────────────────────────
-
-
 def _clean(text: str) -> str:
     if not text:
         return ""
     text = text.replace("\n", " ").replace("\r", " ")
     text = re.sub(r"\s+", " ", text)
+
+    # Conservative OCR substitutions: labels only, never entire numeric values.
+    text = re.sub(r"INVOlCE", "Invoice", text, flags=re.IGNORECASE)
+    text = re.sub(r"\bT0tal\b", "Total", text, flags=re.IGNORECASE)
+    text = re.sub(r"\bn0\b", "No", text, flags=re.IGNORECASE)
+    text = re.sub(r"V€ndor", "Vendor", text, flags=re.IGNORECASE)
     return text.strip()
 
 
-def _first_match(patterns: list, text: str, flags: int = 0) -> Optional[str]:
+def _first_match(patterns: list[str], text: str, flags: int = 0) -> Optional[str]:
     for pattern in patterns:
         match = re.search(pattern, text, flags)
         if match:
@@ -48,11 +50,11 @@ def _parse_amount(value: str) -> Optional[float]:
 
     value = value.strip().replace(" ", "")
 
-    if re.match(r'^\d{1,3}(\.\d{3})+(,\d{1,2})?$', value):
+    if re.fullmatch(r"\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?", value):
         value = value.replace(".", "").replace(",", ".")
-    elif re.match(r'^\d{1,3}(,\d{3})+(\.\d{1,2})?$', value):
+    elif re.fullmatch(r"\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?", value):
         value = value.replace(",", "")
-    elif re.match(r'^\d+,\d{1,2}$', value):
+    elif re.fullmatch(r"\d+,\d{1,2}", value):
         value = value.replace(",", ".")
     else:
         value = value.replace(",", "")
@@ -65,17 +67,7 @@ def _parse_amount(value: str) -> Optional[float]:
 
 
 def _empty_fields() -> dict:
-    return {
-        "vendor": None,
-        "invoice_id": None,
-        "total_amount": None,
-        "vat_rate": None,
-        "due_date": None,
-        "currency": None,
-    }
-
-
-# ── Field extractors ───────────────────────────────────────────────────────
+    return InvoiceOutput().model_dump()
 
 
 def extract_vendor(text: str) -> Optional[str]:
@@ -91,39 +83,40 @@ def extract_vendor(text: str) -> Optional[str]:
 
 def extract_invoice_id(text: str) -> Optional[str]:
     patterns = [
-        r'\b(INV[-\s]?\d{3,})\b',
-        r'[Ii]nvoice\s+[Nn]o\.?\s*[:\-]?\s*([A-Z0-9][\w\-]+)',
-        r'[Ii]nvoice\s*#\s*([A-Z0-9][\w\-]+)',
-        r'[Ii]nvoice[:\-]\s*([A-Z0-9][\w\-]+)',
+        r"\b(INV[-\s]?\d{3,})\b",
+        r"[Ii]nvoice\s+[Nn]o\.?(?:\s*[:\-])?\s*([A-Z0-9][\w\-]+)",
+        r"[Ii]nvoice\s*#\s*([A-Z0-9][\w\-]+)",
+        r"[Ii]nvoice[:\-]\s*([A-Z0-9][\w\-]+)",
     ]
     return _first_match(patterns, text, re.IGNORECASE)
 
 
 def extract_total_amount(text: str) -> Optional[float]:
     label_patterns = [
-        r'(?:Total\s+Due|Grand\s+Total|Amount\s+Due|Total\s+Amount|Total)[:\-\s]+[€$£]?\s*([\d.,\s]+)',
-        r'[€$£]\s*([\d.,]+)',
+        r"(?:Total\s+Due|Grand\s+Total|Amount\s+Due|Total\s+Amount|Total)[:\-\s]+[€$£]?\s*([\d.,]+)",
+        r"[€$£]\s*([\d.,]+)",
     ]
-
     raw = _first_match(label_patterns, text, re.IGNORECASE)
     if raw:
-        token = re.split(r'\s+[A-Za-z]', raw)[0].strip()
+        token = re.split(r"\s+[A-Za-z]", raw)[0].strip()
         return _parse_amount(token)
     return None
 
 
 def extract_vat_rate(text: str) -> Optional[float]:
-    match = re.search(r'VAT\s*[:\-]{0,2}\s*(\d{1,2})\s*%', text, re.IGNORECASE)
+    match = re.search(r"VAT\s*[:\-]{0,2}\s*(\d{1,2})\s*%", text, re.IGNORECASE)
     if match:
         return round(float(match.group(1)) / 100, 4)
     return None
 
 
 def extract_due_date(text: str) -> Optional[str]:
+    """Extract a due/payable date in a simple numeric date format."""
+    date = r"(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4})"
     patterns = [
-        r'[Dd]ue\s+[Dd]ate[:\-\s]+(\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4})',
-        r'[Pp]ayable\s+[Bb]y[:\-\s]+(\d{1,2}[\/\-\.]\d{1,2}[\/\-\.\d{2,4})',
-        r'[Pp]ayment\s+[Dd]ue[:\-\s]+(\d{1,2}[\/\-\.]\d{1,2}[\/\-\.\d{2,4})',
+        r"Due\s+Date\s*[:\-]?\s*" + date,
+        r"Payable\s+By\s*[:\-]?\s*" + date,
+        r"Payment\s+Due\s*[:\-]?\s*" + date,
     ]
     return _first_match(patterns, text, re.IGNORECASE)
 
@@ -138,11 +131,9 @@ def extract_currency(text: str) -> Optional[str]:
     if "¥" in text:
         return "JPY"
 
-    match = re.search(r'\b(EUR|USD|GBP|CHF|JPY)\b', text)
-    return match.group(1) if match else None
+    match = re.search(r"\b(EUR|USD|GBP|CHF|JPY)\b", text, re.IGNORECASE)
+    return match.group(1).upper() if match else None
 
-
-# ── Optional LangChain extraction ──────────────────────────────────────────
 
 INVOICE_PROMPT_TEMPLATE = """Extract invoice fields from the text below.
 Use null for a field that is not clearly present. Do not invent values.
@@ -154,7 +145,7 @@ Invoice text:
 
 
 def extract_invoice_fields_llm(text: str, model: str = "llama3.2") -> dict:
-    """Use LangChain Ollama and Pydantic parsing to extract missing invoice fields."""
+    """Optional LangChain/Ollama extraction with Pydantic output validation."""
     try:
         from langchain_core.output_parsers import PydanticOutputParser
         from langchain_core.prompts import PromptTemplate
@@ -181,18 +172,10 @@ def extract_invoice_fields_llm(text: str, model: str = "llama3.2") -> dict:
         return _empty_fields()
 
 
-# ── Public API ─────────────────────────────────────────────────────────────
-
-
 def extract_invoice_fields(text: str, use_llm: bool = False) -> dict:
-    """Extract validated invoice fields.
-
-    Regex extraction is always run first and remains deterministic. When
-    ``use_llm=True``, LangChain Ollama fills only fields that the regexes could
-    not find. The result is always validated by ``InvoiceOutput``.
-    """
+    """Extract invoice fields and always return the validated six-field schema."""
     if not text or not text.strip():
-        return InvoiceOutput().model_dump()
+        return _empty_fields()
 
     cleaned = _clean(text)
     result = {
@@ -213,30 +196,15 @@ def extract_invoice_fields(text: str, use_llm: bool = False) -> dict:
     try:
         return InvoiceOutput.model_validate(result).model_dump()
     except Exception:
-        # Keep the public API safe if malformed values somehow reach this point.
-        return InvoiceOutput().model_dump()
+        return _empty_fields()
 
-
-# ── Quick test ─────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
     sample = """
     Invoice No INV-4521
-    Date: 12.04.2026
     Due Date: 30/04/2026
-
     Vendor: Siemens AG
-    Munich, Germany
-
-    Description: Software Development Services
-    Subtotal: €24,500
     VAT: 19%
     Total Due: €29,155.00
-
-    Payment Terms: Net 30
     """
-
-    fields = extract_invoice_fields(sample)
-    print("Extracted invoice fields:")
-    for key, value in fields.items():
-        print(f"  {key:15s}: {value}")
+    print(extract_invoice_fields(sample))

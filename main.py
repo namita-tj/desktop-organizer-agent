@@ -7,7 +7,8 @@ from src.logger import get_logger
 from pathlib import Path
 
 from src.extractor import extract_full_text, extract_text
-from src.idp_store import append_extraction, append_review
+from src.duplicates import file_sha256, find_duplicates
+from src.idp_store import all_extractions, append_extraction, append_review
 from src.reports import REPORTS, build_report, export_rows, print_report
 from src.table_rag import (
     DEFAULT_DB,
@@ -69,6 +70,25 @@ def _attach_document_fields(file_obs: dict, classification: dict, ask_fn=None) -
     classification["document_extraction"] = engine.extract(schema, tables, text=text, ask_fn=ask_fn)
     if schema.sensitive:
         classification["is_sensitive"] = True
+
+
+def _attach_duplicates(file_obs: dict, classification: dict, history: list[dict] | None = None) -> None:
+    """Flag a document already processed: an identical file elsewhere, or the same invoice re-sent."""
+    record = classification.get("invoice_extraction") or classification.get("document_extraction")
+    if not record or not file_obs.get("path"):
+        return
+    sha = file_sha256(file_obs["path"])
+    classification["file_sha256"] = sha
+    schema = engine.get_schema(record.get("doc_type", "invoice"))
+    matches = find_duplicates(record.get("doc_type", "invoice"), record["fields"], sha, file_obs["path"],
+                              all_extractions() if history is None else history,
+                              schema.duplicate_keys if schema else [])
+    if not matches:
+        return
+    record["duplicates"] = matches
+    record["needs_review"] = True
+    for match in matches[:3]:
+        record["review_reasons"].append(f"possible duplicate of {match['name']} ({match['reason']})")
 
 
 def _merge_invoice_fields(regex_fields: dict, record_fields: dict) -> dict:
@@ -278,6 +298,7 @@ def run_agent(
         ask_fn = _make_asker(file_obs, result, table_rag_db, table_rag_reader, index_sensitive)
         _attach_invoice_fields(file_obs, result, ask_fn=ask_fn)
         _attach_document_fields(file_obs, result, ask_fn=ask_fn)
+        _attach_duplicates(file_obs, result)
         category = result["category"]
         confidence = result["confidence"]
         method = result["method"]
@@ -374,7 +395,8 @@ def _record_extraction(file_obs: dict, classification: dict, action_result: dict
     moved = action_result.get("action") == "moved"
     path = action_result.get("destination") if moved else file_obs.get("path")
     append_extraction({"name": file_obs["name"], "path": path, "action": action_result.get("action"),
-                       "category": classification.get("category"), **record})
+                       "category": classification.get("category"), "sha256": classification.get("file_sha256"),
+                       **record})
     if record.get("needs_review"):
         append_review({"name": file_obs["name"], "path": path, "doc_type": record.get("doc_type", "invoice"),
                        "status": "pending", "reasons": record.get("review_reasons", [])})

@@ -14,42 +14,28 @@ python main.py --report documents --export documents.csv
 
 **Supported document types:** invoices, receipts, bank statements and payslips (English and German), from PDF, DOCX, XLSX and CSV. Each type is a short YAML schema, so adding another one is configuration rather than code.
 
-**Measured, not claimed:** on a 100-document labelled benchmark the pipeline extracts **93.6 %** of fields correctly (**100 %** on ruled-table PDFs, DOCX, XLSX and CSV) against **44.8 %** for the same regex without table structure, catches **91 %** of deliberately injected errors (all of them outside borderless PDFs), and recognises every document's type with the LLM switched off. [Details below](#-evaluation).
+**Measured, not claimed:** on a 107-document labelled benchmark the pipeline extracts **94.1 %** of fields correctly (**100 %** on ruled-table PDFs, DOCX, XLSX and CSV) against **45.2 %** for the same regex without table structure, catches **93 %** of deliberately injected errors and **every** duplicate with no false alarms, and recognises every document's type with the LLM switched off. [Details below](#-evaluation).
 
----
+![Demo: the agent processing a Downloads folder](docs/images/demo.gif)
 
-## 👀 What it looks like
-
-```
-── Local IDP Agent ──────────────────────
-  Mode:      DRY RUN
-  Threshold: 0.6 confidence minimum
-─────────────────────────────────────────
-
-  [📐 RULES] kontoauszug_maerz.pdf
-    Category:   Documents
-    Confidence: 0.6
-    Subcategory: bank_statement
-    ⚠  SENSITIVE document
-    Bank statement: opening_balance=1292.49, closing_balance=2230.94
-    Line items: 6   Check: ✗ numbers do NOT add up   Confidence: 0.5
-    ⚠  NEEDS REVIEW:
-       - numbers do not add up: running balance after '13.09.2026 Supermarkt';
-         running balance after '14.09.2026 Erstattung'
-
-  [📐 RULES] helix_invoice.pdf
-    Category:   Documents
-    Confidence: 0.8
-    Subcategory: invoice
-    Invoice:    INV-2026-961 from Helix Software GmbH, total 16531.47 EUR
-    Line items: 5   Check: ✓ numbers add up   Confidence: 0.75
-```
-
-This was a real run with Ollama switched off. One balance on the statement was misprinted, so the running-balance check breaks on that line and the next. The invoice's number was only printed in running text, so it carries regex-level confidence (0.75) even though its arithmetic verifies.
+*A real run, recorded by [`docs/demo/make_demo.py`](docs/demo/make_demo.py) with Ollama off: a receipt whose items don't add up, a bank statement with a misprinted balance, an invoice saved twice, and a payslip kept out of the search index because it is sensitive.*
 
 ---
 
 ## 🔁 The pipeline
+
+```mermaid
+flowchart LR
+    A[📂 Folder<br/>PDF · DOCX · XLSX · CSV] --> B[Tables<br/>table-rag]
+    B --> C[Classify<br/>memory · LLM · rules<br/>+ table layout]
+    C --> D[Extract<br/>schema per type]
+    D --> E{Checks<br/>arithmetic · IBAN<br/>duplicates}
+    E -- all good --> G[File<br/>+ audit log]
+    E -- doubt --> F[👤 Human review]
+    F --> G
+    G --> H[(Search index)]
+    G --> I[Reports · export]
+```
 
 | IDP stage | What happens |
 |---|---|
@@ -58,19 +44,20 @@ This was a real run with Ollama switched off. One balance on the statement was m
 | **Classify** | Learned memory → local LLM → rules, plus evidence from the document's text and table layout (*Qty / Unit price / Amount* means invoice, *Soll / Haben / Saldo* means bank statement). Works with Ollama switched off. |
 | **Extract** | A schema per document type says which row labels and columns mean what. Values come from table rows first, then the text; missing fields can be asked of the document through table-rag. |
 | **Validate** | Arithmetic checks per type, an IBAN checksum, schema validation, and detection of text/table disagreements. |
-| **Score & route** | Every field records its source and a confidence. Failed checks, open conflicts, rule violations or missing required fields mean **needs review**. |
+| **Catch duplicates** | An identical file seen elsewhere, or the same document re-sent as a different file (same vendor and invoice number, same IBAN and period, ...). A re-run or a file the agent moved is recognised as the same document, not a duplicate. |
+| **Score & route** | Every field records its source and a confidence. Failed checks, open conflicts, rule violations, duplicates or missing required fields mean **needs review**. |
 | **Human in the loop** | With `--feedback`, documents needing review are shown field by field to accept or correct before filing. `--review` lists what is still waiting. |
 | **File** | Moves documents into category folders, with an audit log and `--undo`. |
 | **Search & report** | Moved PDFs are kept in a table-rag index for table-grounded questions. Reports and CSV/JSON export across everything processed. |
 
 ### Document types
 
-| Type | Fields | Line items | Checks |
-|---|---|---|---|
-| **Invoice** | vendor, invoice number, total, VAT rate, due date, currency, net, VAT amount | description, qty, unit price, amount | qty × price = amount · items = net · net + VAT = total |
-| **Receipt** | merchant, receipt number, date, total, VAT rate and amount, payment method, currency | item, qty, price, amount | qty × price = amount · items = total |
-| **Bank statement** | account holder, IBAN, period, opening and closing balance, total credits and debits, currency | date, description, debit, credit (or signed amount), balance | opening + credits − debits = closing · running balance on every line · totals rows · IBAN checksum |
-| **Payslip** | employee, employer, pay period, gross, total deductions, net, currency | earnings and deductions (classified automatically) | gross − deductions = net |
+| Type | Fields | Line items | Checks | Duplicate when the same |
+|---|---|---|---|---|
+| **Invoice** | vendor, invoice number, total, VAT rate, due date, currency, net, VAT amount | description, qty, unit price, amount | qty × price = amount · items = net · net + VAT = total | vendor + invoice number, or vendor + total + due date |
+| **Receipt** | merchant, receipt number, date, total, VAT rate and amount, payment method, currency | item, qty, price, amount | qty × price = amount · items = total | merchant + receipt number + date |
+| **Bank statement** | account holder, IBAN, period, opening and closing balance, total credits and debits, currency | date, description, debit, credit (or signed amount), balance | opening + credits − debits = closing · running balance on every line · totals rows · IBAN checksum | IBAN + period, or balances + period |
+| **Payslip** | employee, employer, pay period, gross, total deductions, net, currency | earnings and deductions (classified automatically) | gross − deductions = net | employee + employer + period |
 
 Bank statements and payslips are treated as **sensitive**: flagged in the audit log and never added to the search index unless you pass `--index-sensitive`.
 
@@ -93,6 +80,8 @@ line_items:
   require_any: [debit, credit]
 checks: [bank_balance]             # named check functions in extractors/engine.py
 validators: [iban]
+duplicate_keys:                    # any one complete match flags a duplicate
+  - [iban, statement_period]
 ```
 
 Fields, label words and columns are pure configuration. Only a new kind of arithmetic needs a new check function in `extractors/engine.py`. Then add the type's words to `src/entities.py` (or header hints to `src/tables.py`) so it is recognised.
@@ -103,31 +92,47 @@ Fields, label words and columns are pure configuration. Only a new kind of arith
 
 `python -m benchmark.run` generates a labelled corpus, runs the real pipeline on it with the LLM off, and scores every field. CI runs it on every push, posts the table to the run summary, and fails if accuracy drops below the gates.
 
-The corpus varies language (EN/DE), number format, layout (key/value tables, header-style tables, metadata only in running text, totals inside or outside the item table, renamed and extra columns) and file format. A quarter of the documents carry a planted error: a wrong total, a wrong line amount, a broken running balance, a wrong net pay, a bad IBAN or a missing invoice number.
+The corpus varies language (EN/DE), number format, layout (key/value tables, header-style tables, metadata only in running text, totals inside or outside the item table, renamed and extra columns) and file format. A quarter of the documents carry a planted error: a wrong total, a wrong line amount, a broken running balance, a wrong net pay, a bad IBAN or a missing invoice number. Some invoices are added twice (an identical copy, or re-sent as a newly generated PDF) and one bank statement is "downloaded" twice; genuine documents never share a duplicate key by chance, so every duplicate flag on them counts as a false alarm.
 
-**Latest run** (100 documents, seed 7, LLM off; full report in [`benchmark/results/latest.md`](benchmark/results/latest.md)):
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/benchmark-dark.svg">
+  <img alt="Field accuracy by document type: the table-grounded pipeline reaches 91 to 96 percent, the same regex without tables 25 to 56 percent" src="docs/images/benchmark-light.svg">
+</picture>
+
+**Latest run** (107 documents, seed 7, LLM off; full report in [`benchmark/results/latest.md`](benchmark/results/latest.md), chart from `python -m benchmark.chart`):
 
 | Metric | Result |
 |---|---|
 | Document type recognised | 100.0 % |
-| Field accuracy — pipeline | **93.6 %** |
-| Field accuracy — same regex, full text, no tables | 44.8 % |
+| Field accuracy — pipeline | **94.1 %** |
+| Field accuracy — same regex, full text, no tables | 45.2 % |
 | Field precision (no invented values) | 100.0 % |
 | Clean documents arithmetically verified | 92.2 % |
-| Injected errors caught | 91.3 % |
-| Review precision / recall | 95.5 % / 91.3 % |
+| Injected errors caught | 93.3 % |
+| Duplicates caught / false duplicate flags | **100 % / 0** |
+| Review precision / recall | 96.5 % / 93.3 % |
 
 | File format | Docs | Field accuracy | Errors caught |
 |---|---|---|---|
-| PDF with ruled tables | 79 | 100.0 % | 100.0 % |
+| PDF with ruled tables | 86 | 100.0 % | 100.0 % |
 | DOCX / XLSX / CSV | 9 | 100.0 % | 100.0 % |
 | PDF with borderless tables | 12 | 47.7 % | 50.0 % |
 
-All remaining failures are borderless PDFs, which table-rag does not read as tables (see limitations). On three different seeds the ruled-table results stay between 99.6 % and 100 %.
+All remaining failures are borderless PDFs, which table-rag does not read as tables (see limitations). On three different seeds the ruled-table results stay between 99.6 % and 100 %, and duplicates are caught with no false alarms on all three.
 
-**Read these numbers honestly.** The synthetic documents come from the same project that extracts them, so they measure the pipeline's logic, not its robustness to real-world layouts; treat them as an upper bound. The benchmark accepts real documents with a `labels.json` (see [`benchmark/README.md`](benchmark/README.md)), and a set of real, anonymised documents is the most valuable next addition.
+**Read these numbers honestly.** The synthetic documents come from the same project that extracts them, so they measure the pipeline's logic, not its robustness to real-world layouts; treat them as an upper bound.
 
-The benchmark has already paid for itself: its first run found that a regex read "Subtotal" as the total, German invoice numbers and due dates were missed, CSV bank exports were never filed, and table-rag drops single-row tables such as a lone "Net pay" box. All of these are fixed or worked around.
+**Your own documents:** put 15–20 anonymised files in `benchmark/real/` (git-ignored) and run
+
+```bash
+python -m benchmark.label benchmark/real     # drafts labels from the pipeline's own guesses
+# check every value against its document, set "verified": true, save as labels.json
+python -m benchmark.run --corpus benchmark/real
+```
+
+The benchmark refuses labels nobody has verified, so a draft can never quietly grade the pipeline against itself. Details in [`benchmark/README.md`](benchmark/README.md).
+
+The benchmark has already paid for itself: its first run found that a regex read "Subtotal" as the total, German invoice numbers and due dates were missed, CSV bank exports were never filed, and table-rag dropped single-row tables such as a lone "Net pay" box. All of these are fixed; the last one in table-rag itself, with a fallback to the PDF's raw text layer for older table-rag versions.
 
 ---
 
@@ -193,9 +198,11 @@ Default categories: Documents, Images, Code, Archives, Installers, Videos, Audio
 | `src/memory.py` | Learned corrections and custom categories |
 | `src/actor.py` | Files documents, handles collisions, writes the audit log, supports undo |
 | `src/table_rag.py` | table-rag adapter: in-process indexing after moves, CLI for questions |
+| `src/duplicates.py` | Exact-copy (SHA-256) and business-duplicate detection against everything processed before |
 | `src/idp_store.py` | JSON Lines records for extractions and the review queue |
 | `src/reports.py` | Document, invoice, spend-by-vendor, VAT and review reports with CSV/JSON export |
-| `benchmark/` | Labelled corpus generator, evaluation runner and latest results |
+| `benchmark/` | Labelled corpus generator, evaluation runner, label drafting for real documents, chart, latest results |
+| `docs/demo/make_demo.py` | Records the README demo GIF from a real run in a sandbox |
 
 ---
 
@@ -312,8 +319,10 @@ Invoices carry `invoice_fields` and `invoice_check` instead. The full records (l
 ## 🧪 Testing
 
 ```bash
-pytest tests/ -v              # 245 tests
-python -m benchmark.run       # extraction benchmark
+pytest tests/ -v              # 264 tests
+python -m benchmark.run       # extraction benchmark (writes benchmark/results/)
+python -m benchmark.chart     # redraws the README chart from the latest results
+python docs/demo/make_demo.py # re-records the demo GIF (needs ffmpeg and Noto Color Emoji)
 python tests/eval.py          # small classification check on 42 filenames
 ```
 
@@ -324,9 +333,10 @@ Unit tests use a fake `tablerag` module, so they need neither Ollama nor table-r
 ## 🔭 Limitations and next steps
 
 - **Borderless tables:** table-rag reads ruled tables. Tables without lines, scans and photos fall back to text and score about 48 % on fields. Receipt photos (JPG/PNG) are not read yet.
-- **Single-row tables:** table-rag drops a table with only one row (it is read as a header) and removes its text. The agent recovers such values from the PDF's raw text layer, but the proper fix belongs in table-rag.
+- **Single-row tables:** table-rag versions before pipeline version 2 drop a table with only one row (it is read as a header). The agent recovers such values from the PDF's raw text layer; newer table-rag keeps them as data.
 - **Synthetic evaluation:** the benchmark is generated by this project. Real, anonymised documents are needed for an honest accuracy figure.
 - **Not learned yet:** corrected field values are saved, but the label words a reviewer confirms are not yet learned for the next document.
-- **Not covered:** contracts and other prose documents (they need text or LLM extraction, not tables), duplicate-invoice detection, multi-document PDFs, a watch folder, and export to accounting/ERP systems.
+- **Duplicates by content only:** a duplicate is caught when its key fields match; a re-sent invoice with a *corrected* total and a new invoice number is a different document to the agent.
+- **Not covered:** contracts and other prose documents (they need text or LLM extraction, not tables), multi-document PDFs, a watch folder, and export to accounting/ERP systems.
 - table-rag identifies a document by its file name, so two different PDFs with the same name share one index entry.
 - Memory matching by extension is broad: one correction for a `.xyz` file applies to every `.xyz` file at `0.92` confidence.

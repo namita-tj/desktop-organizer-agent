@@ -82,6 +82,7 @@ def _build_audit_entry(
                 "reviewed_by": record.get("reviewed_by"),
                 "review_reasons": record.get("review_reasons", []),
                 "line_items": len(record.get("line_items", [])),
+                "duplicate_of": [d["name"] for d in record.get("duplicates", [])],
             }
         if "document_extraction" in classification:
             record = classification["document_extraction"]
@@ -94,6 +95,7 @@ def _build_audit_entry(
                 "reviewed_by": record.get("reviewed_by"),
                 "review_reasons": record.get("review_reasons", []),
                 "line_items": len(record.get("line_items", [])),
+                "duplicate_of": [d["name"] for d in record.get("duplicates", [])],
             }
 
     return entry

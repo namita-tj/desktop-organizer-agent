@@ -51,6 +51,11 @@ def test_clean_documents_are_not_sent_to_review(result):
     assert result["overall"]["review_precision"] >= 0.9
 
 
+def test_every_duplicate_is_caught_without_false_alarms(result):
+    assert result["overall"]["duplicates_caught"] == 1.0
+    assert result["overall"]["false_duplicate_flags"] == 0
+
+
 def test_tables_beat_text_only(result):
     overall = result["overall"]
     assert overall["fields"]["accuracy"] - overall["baseline_text_only"]["accuracy"] >= 0.3
@@ -66,6 +71,49 @@ def test_cli_writes_reports_and_gates(tmp_path):
 
     out = tmp_path / "results"
     assert main(["--n", "2", "--seed", "3", "--out", str(out), "--exclude-format", "pdf_borderless"]) == 0
-    assert json.loads((out / "latest.json").read_text())["overall"]["documents"] == 8
+    assert json.loads((out / "latest.json").read_text())["overall"]["documents"] >= 8  # plus duplicates
     assert "# Extraction benchmark" in (out / "latest.md").read_text()
     assert main(["--n", "2", "--seed", "3", "--out", str(out), "--min-field-accuracy", "1.01"]) == 1
+
+
+def test_real_document_flow(tmp_path):
+    """Draft labels -> the benchmark refuses them unverified -> verified labels are scored."""
+    pytest.importorskip("tablerag.ingest.structured", reason="table-rag is not installed")
+    import shutil
+
+    from benchmark.generate import build_corpus
+    from benchmark.label import main as label_main
+    from benchmark.run import main as run_main
+
+    source = tmp_path / "source"
+    truth = {e["file"]: e for e in build_corpus(source, n=2, seed=5, duplicates=False) if e["fmt"] == "pdf"}
+    real = tmp_path / "real"
+    real.mkdir()
+    for name in truth:
+        shutil.copy(source / name, real / name)
+
+    assert label_main([str(real)]) == 0
+    draft = json.loads((real / "labels.draft.json").read_text())
+    assert {e["file"] for e in draft} == set(truth)
+    assert all(e["verified"] is False and e["layout"] == "real" for e in draft)
+    by_file = {e["file"]: e for e in draft}
+    assert by_file[next(iter(truth))]["truth"]  # pre-filled from the pipeline
+
+    (real / "labels.json").write_text(json.dumps(draft))
+    with pytest.raises(SystemExit, match="not verified"):
+        run_main(["--corpus", str(real)])
+
+    for entry in draft:  # a person checks every entry against its document
+        entry.update(truth=truth[entry["file"]]["truth"], expect_review=truth[entry["file"]]["expect_review"],
+                     verified=True)
+    (real / "labels.json").write_text(json.dumps(draft))
+    assert run_main(["--corpus", str(real)]) == 0
+    result = json.loads((real / "results" / "latest.json").read_text())
+    assert result["overall"]["documents"] == len(truth)
+
+
+def test_missing_labels_explains_what_to_do(tmp_path):
+    from benchmark.run import main as run_main
+
+    with pytest.raises(SystemExit, match="benchmark.label"):
+        run_main(["--corpus", str(tmp_path)])

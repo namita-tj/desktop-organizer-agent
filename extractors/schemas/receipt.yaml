@@ -33,3 +33,6 @@ line_items:
   label_role: description
 
 checks: [line_arithmetic, items_equal_total]
+
+duplicate_keys:
+  - [merchant, receipt_no, date]

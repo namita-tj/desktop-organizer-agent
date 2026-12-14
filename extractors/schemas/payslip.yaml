@@ -34,3 +34,6 @@ line_items:
 
 derive: [deduction_kind]
 checks: [payslip_net]
+
+duplicate_keys:
+  - [employee, employer, pay_period]

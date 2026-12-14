@@ -15,6 +15,8 @@ The corpus varies what real documents vary:
   limit), DOCX invoices, XLSX and CSV bank exports
 * **injected errors**: wrong totals, a wrong line amount, a broken running balance,
   a wrong net pay, an IBAN with a bad checksum, a missing invoice number
+* **duplicates**: an invoice saved twice, an invoice re-sent as a new PDF, a bank
+  statement downloaded twice
 
 Usage::
 
@@ -434,22 +436,74 @@ FORMATS = {"invoice": ["pdf"] * 6 + ["docx", "pdf_borderless"], "receipt": ["pdf
            "bank_statement": ["pdf"] * 5 + ["csv", "xlsx", "pdf_borderless"], "payslip": ["pdf"] * 7 + ["pdf_borderless"]}
 
 
-def build_corpus(out: Path | str, n: int = 20, seed: int = 7, error_rate: float = 0.25) -> list[dict]:
-    """Write ``n`` documents per type into ``out`` and return their labels (also saved as labels.json)."""
+def _duplicate_keys() -> dict[str, list[list[str]]]:
+    from extractors.engine import load_schemas
+
+    return {name: schema.duplicate_keys for name, schema in load_schemas().items()}
+
+
+def _keys_of(doc: Doc, keys: dict[str, list[list[str]]]) -> set[tuple]:
+    out = set()
+    for key in keys.get(doc.doc_type, []):
+        values = tuple(str(doc.truth.get(name)).casefold() for name in key)
+        if "none" not in values:
+            out.add((doc.doc_type, tuple(key), values))
+    return out
+
+
+def build_corpus(out: Path | str, n: int = 20, seed: int = 7, error_rate: float = 0.25,
+                 duplicates: bool = True) -> list[dict]:
+    """Write ``n`` documents per type into ``out`` and return their labels (also saved as labels.json).
+
+    Legitimate documents never share a duplicate key by chance. With ``duplicates`` on, some
+    invoices are added again as an exact file copy or re-sent as a newly generated PDF with the
+    same content, and one bank statement is downloaded twice; these must be sent to review.
+    """
+    import shutil
+
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     rng = random.Random(seed)
-    labels = []
+    keys = _duplicate_keys()
+    used: set[tuple] = set()
+    labels, docs = [], []
     for doc_type, maker in MAKERS.items():
         for i in range(n):
             lang = "en" if i % 2 == 0 else "de"
             fmt = FORMATS[doc_type][i % len(FORMATS[doc_type])]
             error = rng.choice(ERRORS[doc_type]) if rng.random() < error_rate else None
-            doc = maker(rng, i, lang, fmt, error)
+            for _ in range(50):  # redraw until no accidental duplicate of an earlier document
+                doc = maker(rng, i, lang, fmt, error)
+                if not _keys_of(doc, keys) & used:
+                    break
+            used |= _keys_of(doc, keys)
             if fmt == "pdf_borderless":
                 doc.notes = "borderless tables: table-rag reads ruled tables only"
             render(doc, out)
             labels.append(doc.label())
+            docs.append(doc)
+
+    if duplicates:
+        ruled = [d for d in docs if d.fmt == "pdf" and d.doc_type == "invoice"]
+        statements = [d for d in docs if d.fmt == "pdf" and d.doc_type == "bank_statement"]
+        count = max(1, n // 8)
+        for k, original in enumerate(rng.sample(ruled, min(len(ruled), 2 * count))):
+            stem, suffix = original.file.rsplit(".", 1)
+            if k % 2 == 0:  # the same file saved twice
+                copy_name, kind = f"{stem}_copy.{suffix}", "duplicate_copy"
+                shutil.copy(out / original.file, out / copy_name)
+            else:  # the same invoice sent again: regenerated, so the bytes differ
+                copy_name, kind = f"{stem}_resent.{suffix}", "duplicate_resent"
+                render(Doc(**{**original.__dict__, "file": copy_name}), out)
+            label = {**original.label(), "file": copy_name, "injected_error": kind, "expect_review": True,
+                     "notes": f"duplicate of {original.file}"}
+            labels.append(label)
+        for original in statements[:1]:
+            stem, suffix = original.file.rsplit(".", 1)
+            shutil.copy(out / original.file, out / f"{stem}_download2.{suffix}")
+            labels.append({**original.label(), "file": f"{stem}_download2.{suffix}", "injected_error": "duplicate_copy",
+                           "expect_review": True, "notes": f"duplicate of {original.file}"})
+
     (out / "labels.json").write_text(json.dumps(labels, indent=2, ensure_ascii=False), encoding="utf-8")
     return labels
 

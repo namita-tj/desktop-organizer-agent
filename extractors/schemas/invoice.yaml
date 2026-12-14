@@ -37,3 +37,8 @@ line_items:
 
 derive: [vat_rate]
 checks: [line_arithmetic, invoice_totals]
+
+# Two invoices with the same values for any of these field sets are flagged as duplicates.
+duplicate_keys:
+  - [vendor, invoice_id]
+  - [vendor, total_amount, due_date]

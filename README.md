@@ -8,6 +8,13 @@ A local AI agent that scans a folder, works out what each file is, and sorts it 
 python main.py --move --feedback
 ```
 
+It can also run an opt-in, table-grounded IDP query through a separately installed **table-rag** process:
+
+```bash
+python main.py --table-rag-index report.pdf
+python main.py --table-rag-ask report.pdf "What is the maximum pressure?"
+```
+
 ---
 
 ## 👀 What it looks like
@@ -55,6 +62,7 @@ Found 3 file(s).
 - **Audit trail and undo:** every move is written as a JSON Lines audit entry, and `--undo` reverses the last run (running it again is a safe no-op).
 - **Sensitive-document flag:** documents that look sensitive (SSN-like numbers, passport numbers, IBAN, "patient", "confidential", "privileged") are marked in the output and the audit log.
 - **Invoice field extraction:** a standalone module pulls vendor, invoice ID, total, VAT rate, due date and currency from invoice text. It handles OCR noise and both EU (`€29.155,00`) and US (`$29,155.00`) number formats.
+- **Table-RAG queries:** selected PDFs can be indexed and queried with a separate table-rag Python 3.11+ installation. Answers include document/page/table/row provenance and are appended to `logs/table-rag.log`.
 
 ---
 
@@ -91,6 +99,11 @@ Default categories: Documents, Images, Code, Archives, Installers, Videos, Audio
    ▼
  actor.py        → moves the file to <folder>/Organised/<Category>/
                    and writes an audit entry to logs/moves.log
+
+ selected PDF
+   │
+   ▼
+ main.py --table-rag-* → src/table_rag.py → separate table-rag CLI → logs/table-rag.log
 ```
 
 | Module | Responsibility |
@@ -101,6 +114,7 @@ Default categories: Documents, Images, Code, Archives, Installers, Videos, Audio
 | `src/entities.py` | Regex-based extraction of amounts, dates, references and document type |
 | `src/memory.py` | Persistent learning layer: stores corrections and custom categories |
 | `src/actor.py` | Moves files, handles collisions, writes the audit log, supports undo |
+| `src/table_rag.py` | Thin subprocess adapter for table-rag indexing and table-grounded queries |
 | `src/logger.py` | Central logging to console and a rotating log file |
 | `extractors/invoice.py` | Structured invoice field extraction (standalone, not yet wired into the pipeline) |
 
@@ -108,7 +122,7 @@ Default categories: Documents, Images, Code, Archives, Installers, Videos, Audio
 
 ## 🚀 Quickstart
 
-Requires **Python 3.10+**.
+Requires **Python 3.10+** for the desktop organiser.
 
 **1. Install the dependencies**
 
@@ -125,13 +139,24 @@ pip install -r requirements.txt
 ollama pull llama3.2
 ```
 
-**3. Preview what would happen (nothing is moved)**
+**3. Install table-rag separately** (optional; table-rag requires Python 3.11+)
+
+```bash
+# In a separate Python 3.11+ environment:
+git clone https://github.com/namita-tj/table-rag.git
+cd table-rag
+pip install -e .
+```
+
+Make sure `tablerag` is on `PATH`. Override the executable name with `TABLE_RAG_COMMAND` if needed.
+
+**4. Preview what would happen (nothing is moved)**
 
 ```bash
 python main.py
 ```
 
-**4. Organise for real, and teach the agent as it goes**
+**5. Organise for real, and teach the agent as it goes**
 
 ```bash
 python main.py --move --feedback
@@ -152,6 +177,19 @@ python main.py --move --feedback
 | `--clear-memory` | Wipe all learned patterns |
 | `--audit` | Show the most recent audit log entries (`--audit-lines N` to change how many) |
 | `--undo` | Move the files from the last run back to where they were |
+| `--table-rag-index PATH [PATH ...]` | Index PDF files or folders in the table-rag SQLite database |
+| `--table-rag-ask PDF "QUESTION"` | Ask a selected PDF a table-grounded question |
+| `--table-rag-db PATH` | Choose the SQLite index (default: `table-rag-index.db`) |
+
+### Table-RAG examples
+
+```bash
+python main.py --table-rag-index ./reports
+python main.py --table-rag-index report.pdf --table-rag-db work.db
+python main.py --table-rag-ask report.pdf "What is the maximum pressure?" --table-rag-db work.db
+```
+
+Table-RAG is opt-in and does not change normal classification or file moves. It works best with digital PDFs containing ruled tables. Scanned pages and image-only tables are outside the MVP's current support.
 
 ---
 
@@ -162,29 +200,30 @@ Every move is appended to `logs/moves.log` as one JSON object per line:
 ```json
 {
   "timestamp": "2026-12-14T12:23:22.852218+00:00",
-  "run_id": "20261214T122322-a1b2c3",
   "action": "moved",
   "name": "acme_invoice.pdf",
   "source": "/Users/you/Desktop/acme_invoice.pdf",
   "destination": "/Users/you/Desktop/Organised/Documents/acme_invoice.pdf",
   "category": "Documents",
-  "subcategory": "invoice",
   "confidence": 0.93,
   "operator": "llm",
   "reasoning": "Invoice with INV id and due date",
-  "entities": { "amounts": ["EUR 1250.00"], "dates": ["30/12/2026"], "references": ["INV-2026"], "document_type": "invoice", "is_sensitive": false },
+  "entities": { "amounts": ["EUR 1250.00"], "dates": ["30/12/2026"], "references": ["INV-2026"] },
   "is_sensitive": false
 }
 ```
 
-`--undo` reverses exactly one run (all entries sharing the latest `run_id`), removes the empty category folders it leaves behind, and logs each restore as an `undone` entry. Running it twice does nothing the second time. It only reverses the most recent run.
+Table-RAG queries are appended separately to `logs/table-rag.log` with the question, answer, route, document, database, sources and timestamp.
+
+`--undo` reverses the file moves from the last run. It does not undo table-rag indexing or queries.
 
 ---
 
 ## 🔒 Privacy
 
 - Classification runs on your machine through Ollama. File contents are never sent to a cloud service.
-- The agent stores two things locally: the learned memory in `src/memory.json` and the logs in `logs/`. Both contain your file names and paths, so keep them out of version control (`src/memory.json` and `logs/*.log` are in `.gitignore`).
+- Table-RAG runs locally in its own environment. The SQLite index and `logs/` contain file names, paths and extracted table evidence, so keep them out of version control.
+- The agent stores learned memory in `src/memory.json` and logs in `logs/`. Both contain local file information.
 
 ---
 
@@ -198,6 +237,7 @@ Every move is appended to `logs/moves.log` as one JSON object per line:
 | LLM output validated against known categories | A malformed or invented category is never acted on |
 | Dry run by default | Destructive operations should always need explicit opt-in |
 | Confidence threshold | A wrong move is worse than no move |
+| Separate table-rag process | It requires Python 3.11+ and keeps the organizer at Python 3.10 compatibility |
 | JSON Lines audit log + undo | Every action is traceable and reversible |
 
 ---
@@ -208,7 +248,7 @@ Every move is appended to `logs/moves.log` as one JSON object per line:
 pytest tests/ -v
 ```
 
-Unit tests cover the observer, classifier, memory, actor (including undo), extractor, entities, `--path` wiring and the invoice extractor. GitHub Actions runs them on every push (Python 3.10). The tests don't need Ollama; the LLM call is mocked.
+Unit tests cover the observer, classifier, memory, actor (including undo), extractor, entities, `--path` wiring, the invoice extractor and the table-rag subprocess adapter. GitHub Actions runs them on every push (Python 3.10). The tests don't require Ollama or table-rag; external calls are mocked.
 
 There is also a small classification evaluation on a labelled set of 42 example filenames:
 
@@ -224,5 +264,5 @@ It reports overall accuracy plus per-category precision, recall, F1 and a confus
 
 - The invoice extractor is tested but not yet connected to the main pipeline. The next step is to run it on files classified as invoices and attach the fields to the audit entry.
 - Memory matching by extension is broad: one correction for a `.xyz` file applies to every `.xyz` file at `0.92` confidence.
-- Classifications are not yet explained in detail. Planned: show the matching filename and content signals, name the exact memory rule that fired, and mark uncertain or conflicting classifications as "needs review" instead of moving them.
+- Table-RAG is separate from the normal sorting pipeline and is initially limited to explicit indexing/query commands.
 - The evaluation set is small. A larger set of real, anonymised files would give a more honest accuracy figure.

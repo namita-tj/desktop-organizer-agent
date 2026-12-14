@@ -8,11 +8,12 @@ A local AI agent that scans a folder, works out what each file is, and sorts it 
 python main.py --move --feedback
 ```
 
-It can also run an opt-in, table-grounded IDP query through a separately installed **table-rag** process:
+It doubles as an **intelligent document processing (IDP)** tool. Using [table-rag](https://github.com/namita-tj/table-rag), it reads invoices from their tables. It pulls out line items and totals, checks that the numbers add up, records where every value came from, and sends doubtful invoices to human review. Moved PDFs are indexed, so you can ask table-grounded questions and run reports across all of them:
 
 ```bash
-python main.py --table-rag-index report.pdf
-python main.py --table-rag-ask report.pdf "What is the maximum pressure?"
+python main.py --move                         # sort, extract, check and index
+python main.py --report spend-by-vendor --export spend.csv
+python main.py --table-rag-ask-corpus "Which invoice has the highest amount?"
 ```
 
 ---
@@ -61,8 +62,15 @@ Found 3 file(s).
 - **Safe by default:** nothing moves without `--move`, files below the confidence threshold are skipped, and duplicate filenames get a timestamp instead of being overwritten.
 - **Audit trail and undo:** every move is written as a JSON Lines audit entry, and `--undo` reverses the last run (running it again is a safe no-op).
 - **Sensitive-document flag:** documents that look sensitive (SSN-like numbers, passport numbers, IBAN, "patient", "confidential", "privileged") are marked in the output and the audit log.
-- **Invoice field extraction:** files classified as invoices are enriched with vendor, invoice ID, total, VAT rate, due date and currency. These fields are included in the move audit entry. Extraction handles OCR noise and both EU (`€29.155,00`) and US (`$29,155.00`) number formats.
-- **Table-RAG queries:** selected PDFs can be indexed and queried with a separate table-rag Python 3.11+ installation. Answers include document/page/table/row provenance and are appended to `logs/table-rag.log`.
+- **Tables as evidence (table-rag):** PDF tables are read by table-rag, and DOCX, XLSX and CSV tables are converted into the same shape. Each PDF is parsed once per run and the result is shared by classification, extraction and indexing.
+- **Table-aware classification:** column headers such as *Qty / Unit price / Amount*, *Debit / Credit* or *ECTS / Grade* identify invoices, bank statements and transcripts even when the text is unclear or Ollama is off. They also go into the LLM prompt and the classification evidence.
+- **Invoice IDP:** for invoices, the organiser extracts vendor, invoice ID, total, VAT rate, due date and currency. It also extracts **line items, net amount and VAT amount from the table rows**. Table values replace regex guesses (regex can read "Subtotal" as "Total"). Fields still missing can be asked of the document through table-rag when a reader model is set.
+- **Reconciliation:** each line's quantity × unit price must equal its amount, the line items must add up to the net amount, and net + VAT must equal the total. An invoice that fails, has conflicting values or lacks required fields is marked **needs review**.
+- **Provenance and confidence:** every field records its source (table row with page/table/row id, table-rag answer, regex, derived value or human) and a confidence. The six main fields go into the audit entry, and the full record goes to `logs/extractions.jsonl`.
+- **Human in the loop:** with `--feedback`, invoices that need review are shown field by field to accept or correct before the move. `--review` lists the ones still waiting.
+- **Index kept in sync:** moved PDFs are added to the table-rag index at their new location, and `--undo` moves the index entries back. Sensitive documents are not indexed unless you pass `--index-sensitive`.
+- **Reports and export:** `--report invoices | spend-by-vendor | vat-summary | review`, with `--export file.csv|.json`.
+- **Table-RAG questions:** ask one PDF or the whole index. Answers include document/page/table/row provenance and are appended to `logs/table-rag.log`.
 
 ---
 
@@ -96,35 +104,46 @@ Default categories: Documents, Images, Code, Archives, Installers, Videos, Audio
                                      from extractor.py + entities.py
                    3. rule-based     extension and keyword fallback
    │
-   └─ invoice classification → extractors/invoice.py → structured invoice fields
+   │             tables.py: table-rag (PDF) / DOCX / XLSX / CSV tables, cached per file
+   │             → header hints (invoice, bank statement, transcript, ...)
+   │
+   └─ invoice → extractors/invoice.py         regex fields from text
+              → extractors/invoice_tables.py  line items, totals, reconciliation,
+                                              provenance, needs-review decision
+              → (optional) table-rag reader   answers for fields still missing
    │
    ▼
  actor.py        → moves the file to <folder>/Organised/<Category>/
                    and writes classification and invoice fields to logs/moves.log
-
- selected PDF
    │
-   ▼
- main.py --table-rag-* → src/table_rag.py → separate table-rag CLI → logs/table-rag.log
+   ├─ moved PDF  → table_rag.index_document → table-rag SQLite index (new path)
+   └─ invoice    → logs/extractions.jsonl (reports) + logs/review_queue.jsonl
+
+ main.py --table-rag-ask / --table-rag-ask-corpus → tablerag CLI → logs/table-rag.log
+ main.py --report / --review                       → src/reports.py
 ```
 
 | Module | Responsibility |
 |---|---|
 | `src/observer.py` | Scans the target folder and builds a metadata record per file |
 | `src/classifier.py` | Orchestrates memory → LLM → rules and validates the LLM's JSON output |
-| `src/extractor.py` | Extracts text from PDF (incl. OCR fallback), DOCX, XLSX, CSV and TXT/MD |
+| `src/extractor.py` | Extracts text from PDF (table-rag, then PyMuPDF/OCR fallback), DOCX, XLSX, CSV and TXT/MD |
+| `src/tables.py` | Shared table layer: table-rag ingestion (cached), DOCX/XLSX/CSV tables, header-based document-type hints |
 | `src/entities.py` | Regex-based extraction of amounts, dates, references and document type |
 | `src/memory.py` | Persistent learning layer: stores corrections and custom categories |
 | `src/actor.py` | Moves files, handles collisions, writes the audit log, supports undo |
-| `src/table_rag.py` | Thin subprocess adapter for table-rag indexing and table-grounded queries |
+| `src/table_rag.py` | table-rag adapter: in-process indexing after moves, CLI for questions |
+| `src/idp_store.py` | JSON Lines records for invoice extractions and the review queue |
+| `src/reports.py` | Invoice, spend-by-vendor, VAT and review reports with CSV/JSON export |
 | `src/logger.py` | Central logging to console and a rotating log file |
-| `extractors/invoice.py` | Extracts structured invoice fields for invoice-classified files |
+| `extractors/invoice.py` | Regex invoice fields from text (OCR-tolerant, EU and US number formats) |
+| `extractors/invoice_tables.py` | Table-grounded invoice extraction: line items, totals, reconciliation, provenance, review |
 
 ---
 
 ## 🚀 Quickstart
 
-Requires **Python 3.10+** for the desktop organiser.
+Requires **Python 3.11+** (the same as table-rag, which the organiser imports directly).
 
 **1. Install the dependencies**
 
@@ -141,16 +160,9 @@ pip install -r requirements.txt
 ollama pull llama3.2
 ```
 
-**3. Install table-rag separately** (optional; table-rag requires Python 3.11+)
+**3. table-rag** is installed by `requirements.txt`, pinned to a tested commit. It reads PDF tables for classification and invoice extraction, and it provides the `tablerag` command used by the `--table-rag-*` options. Override the executable name with `TABLE_RAG_COMMAND` if needed.
 
-```bash
-# In a separate Python 3.11+ environment:
-git clone https://github.com/namita-tj/table-rag.git
-cd table-rag
-pip install -e .
-```
-
-Make sure `tablerag` is on `PATH`. Override the executable name with `TABLE_RAG_COMMAND` if needed.
+If table-rag is missing, the organiser still runs: PDFs fall back to PyMuPDF text and OCR, and table-based features are skipped.
 
 **4. Preview what would happen (nothing is moved)**
 
@@ -179,13 +191,18 @@ python main.py --move --feedback
 | `--clear-memory` | Wipe all learned patterns |
 | `--audit` | Show the most recent audit log entries (`--audit-lines N` to change how many) |
 | `--undo` | Move the files from the last run back to where they were |
+| `--report NAME` | `invoices`, `spend-by-vendor`, `vat-summary` or `review` across processed invoices |
+| `--export FILE` | With `--report`: write the rows to `.csv` or `.json` |
+| `--review` | List invoices waiting for human review |
+| `--no-index` | Don't add moved PDFs to the table-rag index |
+| `--index-sensitive` | Also index documents flagged as sensitive |
 | `--table-rag-index PATH [PATH ...]` | Index PDF files or folders in the table-rag SQLite database |
 | `--table-rag-ask PDF "QUESTION"` | Ask a selected PDF a table-grounded question |
 | `--table-rag-ask-corpus "QUESTION"` | Ask across all documents in the index |
 | `--table-rag-db PATH` | Choose the SQLite index (default: `table-rag-index.db`) |
 | `--table-rag-embed-model MODEL` | Add embeddings while indexing (optional Table-RAG extras required) |
 | `--table-rag-retriever {bm25,dense,hybrid}` | Choose retrieval strategy for a question |
-| `--table-rag-reader MODEL` | Use an optional Hugging Face reader model |
+| `--table-rag-reader MODEL` | Use an optional Hugging Face reader model; while organising, it answers invoice fields the tables didn't give |
 | `--table-rag-rerank MODEL` | Rerank retrieved evidence with an optional cross-encoder |
 | `--table-rag-k N` | Set the number of retrieved candidates (default: `30`) |
 
@@ -201,7 +218,26 @@ python main.py --table-rag-ask-corpus "Compare the maximum pressure across repor
   --table-rag-retriever hybrid --table-rag-reader Qwen/Qwen2.5-3B-Instruct
 ```
 
-Table-RAG is opt-in and does not change normal classification or file moves. It works best with digital PDFs containing ruled tables. Scanned pages and image-only tables are outside the MVP's current support.
+While organising, moved PDFs are indexed automatically (`--no-index` turns this off), so corpus questions cover everything the agent has sorted. table-rag works best with digital PDFs containing ruled tables. Scanned pages and image-only tables fall back to OCR text. Without `--table-rag-reader`, questions that are not a lookup, count, total or extreme return the best evidence rather than an answer.
+
+### IDP examples
+
+```bash
+python main.py --path ~/Downloads                 # dry run: shows invoice checks, nothing moves
+python main.py --path ~/Downloads --move --feedback
+python main.py --review                           # invoices whose numbers didn't add up
+python main.py --report vat-summary
+python main.py --report invoices --export invoices.json
+```
+
+A typical invoice line in the output:
+
+```
+    Invoice:    INV-2026-002 from Acme Tools AG, total 1482.0 EUR
+    Line items: 2   Check: ✗ numbers do NOT add up   Confidence: 0.5
+    ⚠  NEEDS REVIEW:
+       - numbers do not add up: net + VAT = total
+```
 Corpus queries search the whole selected index; document-scoped queries still require the indexed PDF path. BM25 is the default and does not require embeddings. Dense/hybrid retrieval requires indexing with an embedding model, and embedding, reader, and reranker models may require Table-RAG's optional extras.
 
 ---
@@ -243,7 +279,7 @@ Table-RAG queries are appended separately to `logs/table-rag.log` with the quest
 ## 🔒 Privacy
 
 - Classification runs on your machine through Ollama. File contents are never sent to a cloud service.
-- Table-RAG runs locally in its own environment. The SQLite index and `logs/` contain file names, paths and extracted table evidence, so keep them out of version control.
+- table-rag runs locally. The SQLite index and `logs/` contain file names, paths and extracted table evidence, so `logs/` is git-ignored. Sensitive documents are not indexed unless you pass `--index-sensitive`.
 - The agent stores learned memory in `src/memory.json` and logs in `logs/`. Both contain local file information.
 
 ---
@@ -258,7 +294,7 @@ Table-RAG queries are appended separately to `logs/table-rag.log` with the quest
 | LLM output validated against known categories | A malformed or invented category is never acted on |
 | Dry run by default | Destructive operations should always need explicit opt-in |
 | Confidence threshold | A wrong move is worse than no move |
-| Separate table-rag process | It requires Python 3.11+ and keeps the organizer at Python 3.10 compatibility |
+| table-rag imported in-process, CLI for questions | One cached parse per PDF feeds classification, extraction and indexing; optional reader and reranker models stay out of the organiser process |
 | JSON Lines audit log + undo | Every action is traceable and reversible |
 
 ---
@@ -269,7 +305,7 @@ Table-RAG queries are appended separately to `logs/table-rag.log` with the quest
 pytest tests/ -v
 ```
 
-Unit tests cover the observer, classifier, memory, actor (including undo and audit entries), extractor, entities, `--path` wiring, invoice field extraction and its integration into the move audit, and the table-rag subprocess adapter. GitHub Actions runs them on every push (Python 3.10). The tests don't require Ollama or table-rag; external calls are mocked.
+Unit tests cover the observer, classifier, memory, actor (including undo and audit entries), extractor, entities, `--path` wiring, invoice field extraction and its integration into the move audit, the table layer, and the table-rag adapter. Unit tests use a fake `tablerag` module, so they need neither Ollama nor table-rag; `tests/test_table_rag_integration.py` runs the real table-rag package on generated invoice PDFs and is skipped when it is not installed. GitHub Actions runs everything on Python 3.11 and 3.12.
 
 There is also a small classification evaluation on a labelled set of 42 example filenames:
 
@@ -283,7 +319,8 @@ It reports overall accuracy plus per-category precision, recall, F1 and a confus
 
 ## 🔭 Limitations and Next Steps
 
-- Invoice fields depend on readable text extraction; fields that cannot be found remain `null`.
+- Invoice fields depend on readable text or ruled tables; fields that cannot be found remain `null` and send the invoice to review.
+- table-rag identifies a document by its file name without the extension, so two different PDFs with the same name share one index entry.
 - Memory matching by extension is broad: one correction for a `.xyz` file applies to every `.xyz` file at `0.92` confidence.
-- Table-RAG remains opt-in and separate from normal sorting. Explicit commands support PDF indexing, document- or corpus-wide queries, and optional embedding, retrieval, reader, and reranking settings; normal sorting does not automatically index or query PDFs.
+- Table-aware extraction is built for invoices. Bank statements and payslips are recognised from their tables but don't have field extractors yet.
 - The evaluation set is small. A larger set of real, anonymised files would give a more honest accuracy figure.

@@ -1,8 +1,9 @@
 """
 extractor.py — Document extraction adapter for the Desktop Organiser Agent.
 
-PDF table and text ingestion is delegated to table-rag. DOCX, XLSX, CSV,
-plain text and scanned-PDF OCR remain local format adapters.
+PDF table and text ingestion is delegated to table-rag (see src/tables.py). DOCX,
+XLSX and CSV tables are converted into the same table shape; plain text and
+scanned-PDF OCR remain local fallbacks.
 """
 
 from __future__ import annotations
@@ -11,9 +12,22 @@ import csv
 import re
 from pathlib import Path
 
+from src.tables import (
+    TABLE_EXTENSIONS,
+    extract_tables,
+    render_table,
+    ingest_pdf,
+    table_rag_available,
+    text_from_ingest,
+)
 
-def extract_text(file_obs: dict, max_chars: int = 2000) -> str:
-    """Backward-compatible extractor for the classifier pipeline."""
+
+def extract_text(file_obs: dict, max_chars: int = 2000, ascii_only: bool = True) -> str:
+    """Plain text of a document for classification and field extraction.
+
+    ``ascii_only`` keeps the historical behaviour for the LLM prompt. Field extraction
+    passes False so currency symbols and German umlauts survive.
+    """
     if "path" not in file_obs:
         return ""
 
@@ -33,13 +47,17 @@ def extract_text(file_obs: dict, max_chars: int = 2000) -> str:
             text = path.read_text(encoding="utf-8", errors="replace")[:max_chars]
         else:
             text = ""
-        return _clean_text(text)[:max_chars]
+        return _clean_text(text, ascii_only=ascii_only)[:max_chars]
     except Exception:
         return ""
 
 
 def extract_document(file_obs: dict, max_chars: int = 20000) -> dict:
-    """Return text plus table metadata in a stable extraction envelope."""
+    """Return text plus tables in a stable extraction envelope.
+
+    Tables come from table-rag for PDFs and from the local DOCX/XLSX/CSV readers for
+    the other formats, all in the shared shape defined in ``src/tables.py``.
+    """
     path_value = file_obs.get("path")
     path = Path(path_value) if path_value else None
     extension = str(file_obs.get("extension") or (path.suffix if path else "")).lower()
@@ -49,6 +67,7 @@ def extract_document(file_obs: dict, max_chars: int = 20000) -> dict:
         "file_type": extension.lstrip("."),
         "text": "",
         "tables": [],
+        "table_engine": None,
         "status": "unsupported",
         "error": None,
     }
@@ -62,68 +81,31 @@ def extract_document(file_obs: dict, max_chars: int = 20000) -> dict:
         envelope["error"] = f"unsupported file type: {extension or '(none)'}"
         return envelope
 
-    envelope["status"] = "ok"
-    envelope["text"] = extract_text(file_obs, max_chars=max_chars)
-    if not envelope["text"]:
-        envelope["status"] = "empty"
+    envelope["text"] = extract_text(file_obs, max_chars=max_chars, ascii_only=False)
+    try:
+        envelope["tables"] = extract_tables(path)
+    except Exception as exc:  # extract_tables already guards; this is belt and braces
+        envelope["error"] = f"table extraction failed: {exc}"
 
     if extension == ".pdf":
-        try:
-            ingest = _table_rag_ingest(path)
-            if ingest is not None:
-                envelope["tables"] = [
-                    {
-                        "table_id": table.table_id,
-                        "title": table.title,
-                        "context": table.context,
-                        "headers": list(table.headers),
-                        "pages": list(table.pages),
-                        "rows": [
-                            {
-                                "row_id": row.row_id,
-                                "page": row.page,
-                                "label": row.label,
-                                "cells": dict(row.cells),
-                            }
-                            for row in table.rows
-                        ],
-                    }
-                    for table in ingest.tables
-                ]
-                if envelope["text"] or envelope["tables"]:
-                    envelope["status"] = "ok"
-            else:
-                if envelope["text"]:
-                    envelope["status"] = "partial"
-                else:
-                    envelope["status"] = "empty"
-        except Exception as exc:
-            envelope["error"] = f"table-rag extraction failed: {exc}"
-            envelope["status"] = "partial" if envelope["text"] else "error"
+        envelope["table_engine"] = "table-rag" if table_rag_available() else None
+        if not table_rag_available():
+            envelope["error"] = "table-rag is not installed; PDF tables were not extracted"
+    elif extension in TABLE_EXTENSIONS:
+        envelope["table_engine"] = extension.lstrip(".")
 
+    if envelope["text"] or envelope["tables"]:
+        envelope["status"] = "partial" if envelope["error"] else "ok"
+    else:
+        envelope["status"] = "error" if envelope["error"] else "empty"
     return envelope
 
 
-def _table_rag_ingest(path: Path):
-    """Call table-rag's public structured-ingestion interface when available."""
-    try:
-        from tablerag.ingest.structured import ingest_structured
-    except (ImportError, ModuleNotFoundError):
-        return None
-    return ingest_structured(path)
-
-
 def _extract_pdf(path: Path, max_chars: int) -> str:
-    """Primary: table-rag. Fallback: the existing PyMuPDF text/OCR reader."""
-    try:
-        ingest = _table_rag_ingest(path)
-        if ingest is not None:
-            parts = [chunk.text for chunk in ingest.chunks if chunk.text]
-            text = "\n".join(parts)
-            if text:
-                return text[:max_chars]
-    except Exception:
-        pass
+    """Primary: table-rag (page text plus tables). Fallback: PyMuPDF text, then OCR."""
+    text = text_from_ingest(ingest_pdf(path))
+    if text.strip():
+        return text[:max_chars]
     return _extract_pdf_legacy(path, max_chars)
 
 
@@ -165,7 +147,10 @@ def _extract_docx(path: Path, max_chars: int) -> str:
     from docx import Document
 
     doc = Document(path)
-    return "\n".join(paragraph.text for paragraph in doc.paragraphs)[:max_chars]
+    parts = [paragraph.text for paragraph in doc.paragraphs]
+    # Paragraph text skips Word tables, where invoices keep their totals.
+    parts += [render_table(table) for table in extract_tables(path)]
+    return "\n".join(parts)[:max_chars]
 
 
 def _extract_xlsx(path: Path, max_chars: int) -> str:
@@ -198,9 +183,10 @@ def _extract_csv(path: Path, max_chars: int) -> str:
     return "\n".join(rows)[:max_chars]
 
 
-def _clean_text(text: str) -> str:
+def _clean_text(text: str, ascii_only: bool = True) -> str:
     text = re.sub(r"\s+", " ", text)
-    text = re.sub(r"[^\x00-\x7F]+", " ", text)
+    if ascii_only:
+        text = re.sub(r"[^\x00-\x7F]+", " ", text)
     return text.strip()
 
 

@@ -4,31 +4,130 @@ from src.classifier import classify_file
 from src.actor import act, summarise_actions, undo_last_run, show_audit_log
 from src.memory import save_correction, show_stats, clear_memory, get_all_categories, add_custom_category
 from src.logger import get_logger
+from pathlib import Path
+
 from src.extractor import extract_text
+from src.idp_store import append_extraction, append_review
+from src.reports import REPORTS, build_report, export_rows, print_report
 from src.table_rag import (
     DEFAULT_DB,
     TableRagError,
     ask_tables,
+    index_document,
     index_pdfs,
+    make_document_asker,
     print_table_rag_result,
     write_table_rag_audit,
 )
-from extractors.invoice import extract_invoice_fields
+from src.tables import extract_tables, table_rag_available
+from extractors.invoice import InvoiceOutput, extract_invoice_fields
+from extractors.invoice_tables import apply_corrections, build_invoice_record
 
 log = get_logger(__name__)
 
 
-def _attach_invoice_fields(file_obs: dict, classification: dict) -> None:
+def _is_invoice(classification: dict) -> bool:
     category = str(classification.get("category", "")).strip().casefold()
     subcategory = str(classification.get("subcategory", "")).strip().casefold()
     entities = classification.get("entities") or {}
     document_type = str(entities.get("document_type", "")).strip().casefold()
-
-    if category in {"invoice", "invoices"} or "invoice" in subcategory or (
+    return category in {"invoice", "invoices"} or "invoice" in subcategory or (
         not subcategory and document_type == "invoice"
-    ):
-        invoice_text = extract_text(file_obs, max_chars=20000)
-        classification["invoice_fields"] = extract_invoice_fields(invoice_text)
+    )
+
+
+def _merge_invoice_fields(regex_fields: dict, record_fields: dict) -> dict:
+    """The six public invoice fields, improved by table evidence and still schema-validated."""
+    changed = {k: v for k, v in record_fields.items() if v is not None and regex_fields.get(k) != v}
+    if not changed:
+        return regex_fields
+    merged = {**InvoiceOutput().model_dump(), **regex_fields, **changed}
+    try:
+        return InvoiceOutput.model_validate(merged).model_dump()
+    except Exception:
+        return regex_fields
+
+
+def _attach_invoice_fields(file_obs: dict, classification: dict, ask_fn=None) -> None:
+    """Regex fields first, then table evidence, reconciliation and (optionally) table-rag answers.
+
+    ``invoice_fields`` keeps the six-field schema used by the audit log; the full record
+    (line items, reconciliation, provenance, review decision) is ``invoice_extraction``.
+    """
+    if not _is_invoice(classification):
+        return
+    invoice_text = extract_text(file_obs, max_chars=20000)
+    regex_fields = extract_invoice_fields(invoice_text)
+    classification["invoice_fields"] = regex_fields
+
+    tables = extract_tables(file_obs["path"]) if file_obs.get("path") else []
+    record = build_invoice_record(regex_fields, tables, ask_fn=ask_fn)
+    classification["invoice_extraction"] = record
+    classification["invoice_fields"] = _merge_invoice_fields(regex_fields, record["fields"])
+
+
+def _print_invoice(record: dict) -> None:
+    fields = record["fields"]
+    status = record["reconciliation"]["status"]
+    marks = {"ok": "✓ numbers add up", "mismatch": "✗ numbers do NOT add up",
+             "insufficient_data": "· not enough table data to check"}
+    total = fields.get("total_amount")
+    print(f"    Invoice:    {fields.get('invoice_id') or '?'} from {fields.get('vendor') or '?'}, "
+          f"total {total if total is not None else '?'} {fields.get('currency') or ''}".rstrip())
+    print(f"    Line items: {len(record['line_items'])}   Check: {marks.get(status, status)}   "
+          f"Confidence: {record['confidence']}")
+    if record["needs_review"]:
+        print("    ⚠  NEEDS REVIEW:")
+        for reason in record["review_reasons"]:
+            print(f"       - {reason}")
+
+
+def review_invoice(file_obs: dict, classification: dict) -> None:
+    """Ask a human to accept or correct an invoice the pipeline is unsure about."""
+    record = classification["invoice_extraction"]
+    print(f"\n  🧾 Review invoice fields for {file_obs['name']}")
+    for field, value in record["fields"].items():
+        source = record["field_sources"].get(field, {}).get("method", "-")
+        print(f"     {field:13s} {str(value):30s} ({source})")
+    print("     [a] Accept as is  [e] Edit fields  [s] Skip (keep in review queue)")
+    answer = input("     Your choice: ").strip().lower()
+    if answer not in {"a", "e"}:
+        return
+
+    corrections = {}
+    if answer == "e":
+        print("     Press Enter to keep a value.")
+        for field in ("invoice_id", "vendor", "total_amount", "vat_rate", "due_date", "currency"):
+            typed = input(f"     {field} [{record['fields'].get(field)}]: ").strip()
+            if typed:
+                corrections[field] = typed
+
+    updated = apply_corrections(record, corrections)
+    classification["invoice_extraction"] = updated
+    classification["invoice_fields"] = _merge_invoice_fields(classification["invoice_fields"], updated["fields"])
+    append_review({"name": file_obs["name"], "path": file_obs.get("path"),
+                   "status": "corrected" if corrections else "accepted",
+                   "corrections": corrections, "reasons": updated["resolved_reasons"]})
+    print("     ✓ Saved — marked as human-verified")
+
+
+def _index_after_move(path: Path, classification: dict, db: str, index_sensitive: bool) -> None:
+    """Keep the table-rag index in step with where the PDF now lives."""
+    if path.suffix.lower() != ".pdf" or not table_rag_available():
+        return
+    if classification.get("is_sensitive") and not index_sensitive:
+        print("    🔒 Not indexed (sensitive document; use --index-sensitive to include)")
+        write_table_rag_audit({"action": "index", "status": "skipped", "reason": "sensitive",
+                               "path": str(path), "db": str(db)})
+        return
+    try:
+        result = index_document(path, db)
+        print(f"    🔎 Indexed for table-rag questions ({result['tables']} table(s), {result['rows']} row(s))")
+        write_table_rag_audit({"action": "index", "trigger": "auto", **result})
+    except TableRagError as exc:
+        print(f"    [table-rag] Could not index: {exc}")
+        write_table_rag_audit({"action": "index", "trigger": "auto", "status": "error",
+                               "error": str(exc), "path": str(path), "db": str(db)})
 
 
 def ask_for_feedback(file_obs: dict, result: dict) -> None:
@@ -66,7 +165,11 @@ def run_agent(
     scan_path=None,
     dry_run: bool = True,
     confidence_threshold: float = 0.6,
-    collect_feedback: bool = False
+    collect_feedback: bool = False,
+    table_rag_db: str = str(DEFAULT_DB),
+    auto_index: bool = True,
+    index_sensitive: bool = False,
+    table_rag_reader: str | None = None,
 ) -> None:
 
     log.info("=== Desktop Organiser Agent starting ===")
@@ -93,7 +196,8 @@ def run_agent(
 
     for file_obs in observations:
         result = classify_file(file_obs)
-        _attach_invoice_fields(file_obs, result)
+        ask_fn = _make_asker(file_obs, result, table_rag_db, table_rag_reader, index_sensitive)
+        _attach_invoice_fields(file_obs, result, ask_fn=ask_fn)
         category = result["category"]
         confidence = result["confidence"]
         method = result["method"]
@@ -116,12 +220,17 @@ def run_agent(
             print(f"    Suggested:  {result['suggested_filename']}")
         if result.get("is_sensitive"):
             print("    ⚠  SENSITIVE document")
+        if "invoice_extraction" in result:
+            _print_invoice(result["invoice_extraction"])
+            if result["invoice_extraction"]["needs_review"] and collect_feedback:
+                review_invoice(file_obs, result)
 
         if confidence < confidence_threshold:
             log.info("Skipping %s — low confidence (%.2f)", file_obs["name"], confidence)
             print(f"    ⚠ Skipping — below threshold ({confidence_threshold})\n")
             action_log.append({"name": file_obs["name"], "action": "skipped",
                                "message": f"Low confidence: {confidence}"})
+            _record_invoice(file_obs, result, action_log[-1])
             if collect_feedback:
                 ask_for_feedback(file_obs, result)
             continue
@@ -131,12 +240,16 @@ def run_agent(
             print("    ⚠ Skipping — unknown category\n")
             action_log.append({"name": file_obs["name"], "action": "skipped",
                                "message": "Unknown category"})
+            _record_invoice(file_obs, result, action_log[-1])
             if collect_feedback:
                 ask_for_feedback(file_obs, result)
             continue
 
         action_result = act(file_obs, category, dry_run=dry_run, classification=result)
         action_log.append(action_result)
+        _record_invoice(file_obs, result, action_result)
+        if action_result.get("action") == "moved" and auto_index:
+            _index_after_move(Path(action_result["destination"]), result, table_rag_db, index_sensitive)
 
         if collect_feedback:
             ask_for_feedback(file_obs, result)
@@ -152,6 +265,63 @@ def run_agent(
 
     if collect_feedback:
         print("  💡 Run 'python main.py --stats' to see what the agent has learned.\n")
+
+
+def _make_asker(file_obs: dict, classification: dict, db: str, reader: str | None, index_sensitive: bool):
+    """table-rag fallback for invoice fields: only with a reader model, which can answer free questions."""
+    path = Path(file_obs.get("path", ""))
+    if not reader or path.suffix.lower() != ".pdf" or not _is_invoice(classification):
+        return None
+    if not table_rag_available() or (classification.get("is_sensitive") and not index_sensitive):
+        return None
+    try:
+        index_document(path, db)  # the question needs the document in the index
+    except TableRagError as exc:
+        log.warning("Could not index %s for table-rag questions: %s", path.name, exc)
+        return None
+    return make_document_asker(path, db=db, reader=reader)
+
+
+def _record_invoice(file_obs: dict, classification: dict, action_result: dict) -> None:
+    """Save the invoice record for reports, and queue it for review when needed."""
+    record = classification.get("invoice_extraction")
+    if not record:
+        return
+    moved = action_result.get("action") == "moved"
+    path = action_result.get("destination") if moved else file_obs.get("path")
+    append_extraction({"name": file_obs["name"], "path": path, "action": action_result.get("action"),
+                       "category": classification.get("category"), **record})
+    if record.get("needs_review"):
+        append_review({"name": file_obs["name"], "path": path, "status": "pending",
+                       "reasons": record.get("review_reasons", [])})
+
+
+def run_undo(table_rag_db: str = str(DEFAULT_DB), auto_index: bool = True) -> None:
+    restored = undo_last_run()
+    if not auto_index or not table_rag_available():
+        return
+    for entry in restored:
+        path = Path(entry["destination"])
+        if path.suffix.lower() != ".pdf":
+            continue
+        try:
+            index_document(path, table_rag_db)
+            write_table_rag_audit({"action": "index", "trigger": "undo", "path": str(path), "db": table_rag_db})
+        except TableRagError as exc:
+            print(f"  [table-rag] Could not update index for {path.name}: {exc}")
+
+
+def run_report(name: str, export_path: str | None = None) -> int:
+    rows = build_report(name)
+    print_report(name, rows)
+    if export_path:
+        try:
+            written = export_rows(rows, export_path)
+        except ValueError as exc:
+            print(f"  ✗ {exc}")
+            return 1
+        print(f"  ✓ Exported {len(rows)} row(s) to {written}\n")
+    return 0
 
 
 def run_table_rag_index(paths: list[str], db: str, embed_model: str | None = None) -> int:
@@ -221,6 +391,17 @@ if __name__ == "__main__":
     parser.add_argument("--audit-lines", type=int, default=20,
                         help="Number of audit log lines to show (default: 20)")
 
+    parser.add_argument("--no-index", action="store_true",
+                        help="Do not add moved PDFs to the table-rag index")
+    parser.add_argument("--index-sensitive", action="store_true",
+                        help="Also index documents flagged as sensitive")
+    parser.add_argument("--report", choices=REPORTS,
+                        help="Report across processed invoices: invoices, spend-by-vendor, vat-summary, review")
+    parser.add_argument("--export", metavar="FILE",
+                        help="With --report: write the rows to a .csv or .json file")
+    parser.add_argument("--review", action="store_true",
+                        help="List invoices waiting for human review")
+
     parser.add_argument("--table-rag-index", nargs="+", metavar="PATH",
                         help="Index PDF file(s) or folder with table-rag")
     parser.add_argument("--table-rag-ask", nargs=2, metavar=("PDF", "QUESTION"),
@@ -245,9 +426,10 @@ if __name__ == "__main__":
     table_rag_actions = [args.table_rag_index, args.table_rag_ask, args.table_rag_ask_corpus]
     if sum(action is not None for action in table_rag_actions) > 1:
         parser.error("choose only one Table-RAG action")
+    if args.export and not args.report:
+        parser.error("--export requires --report")
     if not any(action is not None for action in table_rag_actions) and (
         args.table_rag_embed_model
-        or args.table_rag_reader
         or args.table_rag_rerank
         or args.table_rag_retriever != "bm25"
         or args.table_rag_k != 30
@@ -281,6 +463,12 @@ if __name__ == "__main__":
             args.table_rag_reader, args.table_rag_rerank, args.table_rag_k,
         ))
 
+    if args.report:
+        raise SystemExit(run_report(args.report, args.export))
+
+    if args.review:
+        raise SystemExit(run_report("review"))
+
     if args.stats:
         show_stats()
 
@@ -292,7 +480,7 @@ if __name__ == "__main__":
             print("Cancelled.")
 
     elif args.undo:
-        undo_last_run()
+        run_undo(args.table_rag_db, auto_index=not args.no_index)
 
     elif args.audit:
         show_audit_log(last_n=args.audit_lines)
@@ -302,5 +490,9 @@ if __name__ == "__main__":
             scan_path=args.path,
             dry_run=not args.move,
             confidence_threshold=args.threshold,
-            collect_feedback=args.feedback
+            collect_feedback=args.feedback,
+            table_rag_db=args.table_rag_db,
+            auto_index=not args.no_index,
+            index_sensitive=args.index_sensitive,
+            table_rag_reader=args.table_rag_reader,
         )

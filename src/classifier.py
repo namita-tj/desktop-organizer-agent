@@ -13,6 +13,7 @@ from src.memory import lookup
 from src.logger import get_logger
 from src.extractor import extract_text
 from src.entities import extract_entities
+from src.tables import extract_tables, table_signals
 
 log = get_logger(__name__)
 CATEGORIES = {
@@ -84,6 +85,9 @@ Content preview (first 2000 chars):
 Extracted entities:
 {entities}
 
+Table structure:
+{tables}
+
 Respond ONLY with valid JSON:
 {{
   "category": "<category>",
@@ -96,7 +100,8 @@ Respond ONLY with valid JSON:
 
 def _escape_prompt_template(template: str) -> str:
     escaped = template.replace("{", "{{").replace("}", "}}")
-    for variable in ("categories", "name", "extension", "size_kb", "content", "entities", "format_instructions"):
+    for variable in ("categories", "name", "extension", "size_kb", "content", "entities", "tables",
+                     "format_instructions"):
         escaped = escaped.replace("{{" + variable + "}}", "{" + variable + "}")
     return escaped
 
@@ -111,7 +116,8 @@ def _call_llm(file_obs: dict) -> dict | None:
         size_kb = round(file_obs.get("size_bytes", 0) / 1024, 1)
         prompt = PromptTemplate(
             template=_escape_prompt_template(PROMPT_TEMPLATE + "\n\n{format_instructions}"),
-            input_variables=["categories", "name", "extension", "size_kb", "content", "entities", "format_instructions"],
+            input_variables=["categories", "name", "extension", "size_kb", "content", "entities", "tables",
+                             "format_instructions"],
         )
         llm = ChatOllama(model=OLLAMA_MODEL, base_url=OLLAMA_URL, temperature=0.1, format="json", client_kwargs={"timeout": 30})
         chain = prompt | llm | parser
@@ -121,6 +127,7 @@ def _call_llm(file_obs: dict) -> dict | None:
             "size_kb": size_kb,
             "content": file_obs.get("content", ""),
             "entities": json.dumps(file_obs.get("entities", {}), indent=2),
+            "tables": describe_tables(file_obs.get("table_signals") or {}),
             "categories": ", ".join(VALID_CATEGORIES),
             "format_instructions": parser.get_format_instructions(),
         })
@@ -137,18 +144,41 @@ def _call_llm(file_obs: dict) -> dict | None:
         return None
 
 
+def describe_tables(signals: dict) -> str:
+    """One short paragraph about the document's tables for the LLM prompt."""
+    if not signals.get("table_count"):
+        return "No tables found."
+    lines = [f"{signals['table_count']} table(s)."]
+    if signals.get("headers"):
+        lines.append("Column headers: " + ", ".join(signals["headers"][:20]))
+    if signals.get("titles"):
+        lines.append("Table titles: " + ", ".join(signals["titles"][:5]))
+    if signals.get("doc_type_hint"):
+        lines.append(f"The table layout looks like a {signals['doc_type_hint']} "
+                     f"({', '.join(signals['hint_evidence'])}).")
+    return "\n".join(lines)
+
+
 def classify_file(file_obs: dict) -> dict:
     print(f"  Classifying: {file_obs['name']}")
 
     content = ""
     entities = {}
+    tables_info = table_signals([])
     if "path" in file_obs:
         content = extract_text(file_obs)
         entities = extract_entities(content) if content else {}
+        tables_info = table_signals(extract_tables(file_obs["path"]))
+        # Table headers such as Qty / Unit price / Amount are stronger evidence of the
+        # document type than keywords, so they fill in what the text could not tell.
+        hint = tables_info.get("doc_type_hint")
+        if hint and entities.get("document_type", "unknown") == "unknown":
+            entities["document_type"] = hint
 
     enriched_obs = dict(file_obs)
     enriched_obs["content"] = content
     enriched_obs["entities"] = entities
+    enriched_obs["table_signals"] = tables_info
 
     rule_result = _rule_based_classify(file_obs)
     filename_signals = rule_result.get("signals", [])
@@ -157,6 +187,11 @@ def classify_file(file_obs: dict) -> dict:
         "document_type": entities.get("document_type", "unknown") if entities else "unknown",
         "references": entities.get("references", []) if entities else [],
         "is_sensitive": entities.get("is_sensitive", False) if entities else False,
+        "tables": {
+            "table_count": tables_info["table_count"],
+            "doc_type_hint": tables_info["doc_type_hint"],
+            "hint_evidence": tables_info["hint_evidence"],
+        },
     }
 
     candidates = [{"method": "rule-based", "category": rule_result["category"], "confidence": rule_result["confidence"]}]
@@ -209,6 +244,8 @@ def classify_file(file_obs: dict) -> dict:
         }
 
     rule_result["entities"] = entities
+    if content_signals["document_type"] != "unknown":
+        rule_result["subcategory"] = content_signals["document_type"]
     rule_result["is_sensitive"] = content_signals["is_sensitive"]
     rule_result["evidence"] = evidence
     return rule_result

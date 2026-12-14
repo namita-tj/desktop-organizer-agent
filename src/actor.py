@@ -73,6 +73,16 @@ def _build_audit_entry(
         })
         if "invoice_fields" in classification:
             entry["invoice_fields"] = classification["invoice_fields"]
+        if "invoice_extraction" in classification:
+            record = classification["invoice_extraction"]
+            entry["invoice_check"] = {
+                "reconciliation": record.get("reconciliation", {}).get("status"),
+                "confidence": record.get("confidence"),
+                "needs_review": record.get("needs_review", False),
+                "reviewed_by": record.get("reviewed_by"),
+                "review_reasons": record.get("review_reasons", []),
+                "line_items": len(record.get("line_items", [])),
+            }
 
     return entry
 
@@ -170,14 +180,18 @@ def act(
     return result
 
 
-def undo_last_run() -> None:
+def undo_last_run() -> list[dict]:
     """
     Read moves.log in reverse and move files back to their original location.
     Only undoes the most recent run (entries since last agent start).
+
+    Returns the restored entries ({"name", "source", "destination"}) so callers can
+    update anything that tracked the moved path, such as the table-rag index.
     """
+    restored: list[dict] = []
     if not MOVES_LOG.exists():
         print("  No move log found — nothing to undo.")
-        return
+        return restored
 
     with open(MOVES_LOG, "r", encoding="utf-8") as f:
         entries = [json.loads(line) for line in f if line.strip()]
@@ -187,7 +201,7 @@ def undo_last_run() -> None:
 
     if not moves:
         print("  No moves found in log — nothing to undo.")
-        return
+        return restored
 
     # Find entries from the most recent run — same minute as last entry
     last_timestamp = moves[-1]["timestamp"][:16]  # "2026-04-12T20:02"
@@ -223,6 +237,7 @@ def undo_last_run() -> None:
                 "message": "Undo successful"
             })
             undone += 1
+            restored.append({"name": entry["name"], "source": str(source), "destination": str(destination)})
 
         except Exception as e:
             print(f"  ✗ Failed to restore {source.name}: {e}")
@@ -230,6 +245,7 @@ def undo_last_run() -> None:
 
     print(f"\n  Restored: {undone}  Failed: {failed}")
     print("─────────────────────────────────────────\n")
+    return restored
 
 
 def show_audit_log(last_n: int = 20) -> None:

@@ -9,3 +9,7 @@ pymupdf
 python-docx
 openpyxl
 pytesseract
+
+# Table-aware PDF ingestion, indexing and table-grounded answers (Python 3.11+).
+# Pinned to a commit so CI results are reproducible; bump deliberately.
+tablerag @ git+https://github.com/namita-tj/table-rag.git@1f3dca44a6d9286fefadb0ae4e891483d2dff18e

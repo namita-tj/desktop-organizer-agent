@@ -1,8 +1,15 @@
-"""Local adapter for invoking the table-rag command-line tool.
+"""Adapter between the organiser and table-rag.
 
-This module deliberately uses a separate table-rag executable instead of importing
-its package, because table-rag requires Python 3.11+ while this project supports
-Python 3.10.
+Two ways in, each used where it fits:
+
+* **In-process** (``index_document``): the organiser runs on Python 3.11+, the same as
+  table-rag, so documents it has just read are written straight into the table-rag
+  SQLite index, reusing the cached ingestion from ``src/tables.py``. This is what keeps
+  the index in step with every move and undo.
+* **Command line** (``index_pdfs``, ``ask_tables``): the ``tablerag`` CLI for the
+  explicit ``--table-rag-*`` commands and for asking a document a question. It supports
+  the optional embedding, reader and reranker models without loading them into the
+  organiser process.
 """
 
 from __future__ import annotations
@@ -12,7 +19,10 @@ import os
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
+
+from src.idp_store import log_dir
+from src.tables import ingest_pdf
 
 
 DEFAULT_DB = Path("table-rag-index.db")
@@ -130,6 +140,66 @@ def ask_tables(
     }
 
 
+def index_document(path: Path | str, db: Path | str = DEFAULT_DB) -> dict:
+    """Add or update one PDF in the table-rag index, recording its current location.
+
+    table-rag skips a file whose content is already indexed, which would leave the old
+    path behind after a move. Writing the cached ingestion directly replaces the stored
+    document together with its path, without parsing the PDF again.
+    """
+    path = Path(path)
+    if path.suffix.lower() != ".pdf":
+        raise TableRagError(f"table-rag only indexes PDF files: {path.name}")
+    try:
+        from tablerag.store import Store, file_hash
+    except (ImportError, ModuleNotFoundError) as exc:
+        raise TableRagError("table-rag is not installed in this environment") from exc
+
+    ingest = ingest_pdf(path)
+    if ingest is None:
+        raise TableRagError(f"table-rag could not read {path.name}")
+    if ingest.error:
+        raise TableRagError(ingest.error)
+
+    db_path = Path(db)
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with Store(db_path) as store:
+            replaced = store.stored_hash(ingest.doc_id) is not None
+            store.add(ingest, path.resolve(), file_hash(path))
+    except Exception as exc:
+        raise TableRagError(f"could not write {path.name} to {db_path}: {exc}") from exc
+
+    return {
+        "status": "replaced" if replaced else "added",
+        "doc_id": ingest.doc_id,
+        "path": str(path.resolve()),
+        "db": str(db_path),
+        "tables": len(ingest.tables),
+        "rows": sum(len(table.rows) for table in ingest.tables),
+    }
+
+
+def make_document_asker(pdf: Path | str, db: Path | str = DEFAULT_DB, reader: str | None = None,
+                        retriever: str = "bm25", command: str = DEFAULT_COMMAND) -> Callable[[str, str], dict | None]:
+    """Return ``ask(field, question)`` for the invoice extractor's table-rag fallback.
+
+    The document must already be in the index. Errors are logged and reported as no answer,
+    so a missing model never stops the organiser.
+    """
+    def ask(field: str, question: str) -> dict | None:
+        try:
+            result = ask_tables(question, pdf=pdf, db=db, command=command, retriever=retriever, reader=reader)
+        except TableRagError as exc:
+            write_table_rag_audit({"action": "ask", "status": "error", "field": field, "question": question,
+                                   "document": str(pdf), "error": str(exc)})
+            return None
+        write_table_rag_audit({"action": "ask", "field": field, **result})
+        return result
+
+    return ask
+
+
 def ask_pdf(question: str, pdf: Path | str, db: Path | str = DEFAULT_DB,
             command: str = DEFAULT_COMMAND) -> dict:
     """Ask one document a table-grounded question and return parsed JSON provenance."""
@@ -137,8 +207,8 @@ def ask_pdf(question: str, pdf: Path | str, db: Path | str = DEFAULT_DB,
 
 
 def write_table_rag_audit(entry: dict, log_path: Optional[Path | str] = None) -> None:
-    """Append one table-rag operation to a JSON Lines audit log."""
-    path = Path(log_path) if log_path is not None else Path(__file__).parent.parent / "logs" / "table-rag.log"
+    """Append one table-rag operation to a JSON Lines audit log (next to moves.log)."""
+    path = Path(log_path) if log_path is not None else log_dir() / "table-rag.log"
     path.parent.mkdir(parents=True, exist_ok=True)
 
     record = dict(entry)

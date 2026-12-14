@@ -1,5 +1,5 @@
 """
-extractor.py — Document extraction adapter for the Desktop Organiser Agent.
+extractor.py — Document extraction adapter for the Local IDP Agent.
 
 PDF table and text ingestion is delegated to table-rag (see src/tables.py). DOCX,
 XLSX and CSV tables are converted into the same table shape; plain text and
@@ -50,6 +50,27 @@ def extract_text(file_obs: dict, max_chars: int = 2000, ascii_only: bool = True)
         return _clean_text(text, ascii_only=ascii_only)[:max_chars]
     except Exception:
         return ""
+
+
+def extract_full_text(file_obs: dict, max_chars: int = 40000) -> str:
+    """Everything printed in a document, for text-based field extraction.
+
+    For PDFs this is the raw PDF text layer (with its line breaks) followed by table-rag's
+    text (page text plus tables). The raw layer is also a safety net: table-rag drops a
+    table that has a single row, such as a lone "Net pay | 2,573.10" box, and removes its
+    text from the page text.
+    """
+    text = extract_text(file_obs, max_chars=max_chars, ascii_only=False)
+    path = Path(file_obs.get("path", ""))
+    if path.suffix.lower() == ".pdf" and path.exists():
+        try:
+            raw = _extract_pdf_legacy(path, max_chars)
+        except Exception:
+            raw = ""
+        if raw:
+            raw = "\n".join(re.sub(r"[ \t]+", " ", line).strip() for line in raw.splitlines() if line.strip())
+            text = f"{raw}\n{text}"  # line breaks first: values are matched within their own line
+    return text[: max_chars * 2]
 
 
 def extract_document(file_obs: dict, max_chars: int = 20000) -> dict:

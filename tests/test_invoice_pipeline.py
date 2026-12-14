@@ -54,7 +54,7 @@ def test_run_agent_extracts_invoice_fields_into_audit(tmp_path, monkeypatch):
 def test_entity_detected_invoice_is_enriched_without_subcategory(monkeypatch):
     extracted_fields = {"invoice_id": "INV-42"}
     extractor = Mock(return_value=extracted_fields)
-    monkeypatch.setattr(main, "extract_text", lambda file_obs, max_chars: INVOICE_TEXT)
+    monkeypatch.setattr(main, "extract_text", lambda file_obs, max_chars, **kwargs: INVOICE_TEXT)
     monkeypatch.setattr(main, "extract_invoice_fields", extractor)
     classification = {
         "category": "Documents",

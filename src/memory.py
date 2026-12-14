@@ -1,5 +1,5 @@
 """
-memory.py — Persistent learning layer for the Desktop Organiser Agent.
+memory.py — Persistent learning layer for the Local IDP Agent.
 """
 
 import json

@@ -1,5 +1,5 @@
 """
-logger.py — Centralised logging for the Desktop Organiser Agent.
+logger.py — Centralised logging for the Local IDP Agent.
 
 Writes to both console (INFO+) and a rotating log file (DEBUG+).
 Import get_logger() in any module that needs logging.

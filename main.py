@@ -6,7 +6,7 @@ from src.memory import save_correction, show_stats, clear_memory, get_all_catego
 from src.logger import get_logger
 from pathlib import Path
 
-from src.extractor import extract_text
+from src.extractor import extract_full_text, extract_text
 from src.idp_store import append_extraction, append_review
 from src.reports import REPORTS, build_report, export_rows, print_report
 from src.table_rag import (
@@ -22,6 +22,7 @@ from src.table_rag import (
 from src.tables import extract_tables, table_rag_available
 from extractors.invoice import InvoiceOutput, extract_invoice_fields
 from extractors.invoice_tables import apply_corrections, build_invoice_record
+from extractors import engine
 
 log = get_logger(__name__)
 
@@ -34,6 +35,40 @@ def _is_invoice(classification: dict) -> bool:
     return category in {"invoice", "invoices"} or "invoice" in subcategory or (
         not subcategory and document_type == "invoice"
     )
+
+
+_TYPE_ALIASES = {"bank statement": "bank_statement", "statement": "bank_statement", "kontoauszug": "bank_statement",
+                 "pay slip": "payslip", "salary slip": "payslip", "lohnabrechnung": "payslip",
+                 "gehaltsabrechnung": "payslip", "kassenbon": "receipt"}
+
+
+def document_type(classification: dict) -> str | None:
+    """The schema-backed document type of a classification (invoice, bank_statement, payslip, receipt)."""
+    if _is_invoice(classification):
+        return "invoice"
+    entities = classification.get("entities") or {}
+    for raw in (classification.get("subcategory"), entities.get("document_type")):
+        text = str(raw or "").strip().casefold()
+        if not text or text == "unknown":
+            continue
+        text = _TYPE_ALIASES.get(text.replace("_", " ").replace("-", " "), text)
+        candidate = text.replace(" ", "_").replace("-", "_")
+        if engine.get_schema(candidate):
+            return candidate
+    return None
+
+
+def _attach_document_fields(file_obs: dict, classification: dict, ask_fn=None) -> None:
+    """Schema-driven extraction for every supported type other than invoices."""
+    doc_type = document_type(classification)
+    if doc_type in (None, "invoice"):
+        return
+    schema = engine.get_schema(doc_type)
+    text = extract_full_text(file_obs) if file_obs.get("path") else ""
+    tables = extract_tables(file_obs["path"]) if file_obs.get("path") else []
+    classification["document_extraction"] = engine.extract(schema, tables, text=text, ask_fn=ask_fn)
+    if schema.sensitive:
+        classification["is_sensitive"] = True
 
 
 def _merge_invoice_fields(regex_fields: dict, record_fields: dict) -> dict:
@@ -56,7 +91,9 @@ def _attach_invoice_fields(file_obs: dict, classification: dict, ask_fn=None) ->
     """
     if not _is_invoice(classification):
         return
-    invoice_text = extract_text(file_obs, max_chars=20000)
+    invoice_text = extract_text(file_obs, max_chars=20000, ascii_only=False)
+    if str(file_obs.get("path", "")).lower().endswith(".pdf"):
+        invoice_text = extract_full_text(file_obs)
     regex_fields = extract_invoice_fields(invoice_text)
     classification["invoice_fields"] = regex_fields
 
@@ -80,6 +117,48 @@ def _print_invoice(record: dict) -> None:
         print("    ⚠  NEEDS REVIEW:")
         for reason in record["review_reasons"]:
             print(f"       - {reason}")
+
+
+def _print_document(record: dict) -> None:
+    schema = engine.get_schema(record["doc_type"])
+    marks = {"ok": "✓ numbers add up", "mismatch": "✗ numbers do NOT add up",
+             "insufficient_data": "· not enough table data to check"}
+    shown = [f"{name}={value}" for name, value in record["fields"].items()
+             if value is not None and schema.fields[name].required]
+    print(f"    {schema.title}: " + (", ".join(shown) or "no required fields found"))
+    print(f"    Line items: {len(record['line_items'])}   Check: {marks.get(record['status'], record['status'])}   "
+          f"Confidence: {record['confidence']}")
+    if record["needs_review"]:
+        print("    ⚠  NEEDS REVIEW:")
+        for reason in record["review_reasons"]:
+            print(f"       - {reason}")
+
+
+def review_document(file_obs: dict, classification: dict) -> None:
+    """Accept or correct a non-invoice document the pipeline is unsure about."""
+    record = classification["document_extraction"]
+    schema = engine.get_schema(record["doc_type"])
+    print(f"\n  🧾 Review {schema.title.lower()} fields for {file_obs['name']}")
+    for name, value in record["fields"].items():
+        source = record["field_sources"].get(name, {}).get("method", "-")
+        print(f"     {name:17s} {str(value):30s} ({source})")
+    print("     [a] Accept as is  [e] Edit fields  [s] Skip (keep in review queue)")
+    answer = input("     Your choice: ").strip().lower()
+    if answer not in {"a", "e"}:
+        return
+    corrections = {}
+    if answer == "e":
+        print("     Press Enter to keep a value.")
+        for name in record["fields"]:
+            typed = input(f"     {name} [{record['fields'].get(name)}]: ").strip()
+            if typed:
+                corrections[name] = typed
+    updated = engine.apply_corrections(schema, record, corrections)
+    classification["document_extraction"] = updated
+    append_review({"name": file_obs["name"], "path": file_obs.get("path"), "doc_type": record["doc_type"],
+                   "status": "corrected" if corrections else "accepted", "corrections": corrections,
+                   "reasons": updated["resolved_reasons"]})
+    print("     ✓ Saved — marked as human-verified")
 
 
 def review_invoice(file_obs: dict, classification: dict) -> None:
@@ -172,12 +251,12 @@ def run_agent(
     table_rag_reader: str | None = None,
 ) -> None:
 
-    log.info("=== Desktop Organiser Agent starting ===")
+    log.info("=== Local IDP Agent starting ===")
     log.info("Mode:      %s", "DRY RUN" if dry_run else "LIVE — files will be moved")
     log.info("Threshold: %.2f", confidence_threshold)
     log.info("Path:      %s", scan_path or "~/Desktop (default)")
 
-    print("\n── Desktop Organiser Agent ──────────────")
+    print("\n── Local IDP Agent ──────────────────────")
     print(f"  Mode:      {'DRY RUN' if dry_run else '⚠  LIVE — files will be moved'}")
     print(f"  Threshold: {confidence_threshold} confidence minimum")
     print(f"  Feedback:  {'on' if collect_feedback else 'off'}")
@@ -198,6 +277,7 @@ def run_agent(
         result = classify_file(file_obs)
         ask_fn = _make_asker(file_obs, result, table_rag_db, table_rag_reader, index_sensitive)
         _attach_invoice_fields(file_obs, result, ask_fn=ask_fn)
+        _attach_document_fields(file_obs, result, ask_fn=ask_fn)
         category = result["category"]
         confidence = result["confidence"]
         method = result["method"]
@@ -224,13 +304,17 @@ def run_agent(
             _print_invoice(result["invoice_extraction"])
             if result["invoice_extraction"]["needs_review"] and collect_feedback:
                 review_invoice(file_obs, result)
+        if "document_extraction" in result:
+            _print_document(result["document_extraction"])
+            if result["document_extraction"]["needs_review"] and collect_feedback:
+                review_document(file_obs, result)
 
         if confidence < confidence_threshold:
             log.info("Skipping %s — low confidence (%.2f)", file_obs["name"], confidence)
             print(f"    ⚠ Skipping — below threshold ({confidence_threshold})\n")
             action_log.append({"name": file_obs["name"], "action": "skipped",
                                "message": f"Low confidence: {confidence}"})
-            _record_invoice(file_obs, result, action_log[-1])
+            _record_extraction(file_obs, result, action_log[-1])
             if collect_feedback:
                 ask_for_feedback(file_obs, result)
             continue
@@ -240,14 +324,14 @@ def run_agent(
             print("    ⚠ Skipping — unknown category\n")
             action_log.append({"name": file_obs["name"], "action": "skipped",
                                "message": "Unknown category"})
-            _record_invoice(file_obs, result, action_log[-1])
+            _record_extraction(file_obs, result, action_log[-1])
             if collect_feedback:
                 ask_for_feedback(file_obs, result)
             continue
 
         action_result = act(file_obs, category, dry_run=dry_run, classification=result)
         action_log.append(action_result)
-        _record_invoice(file_obs, result, action_result)
+        _record_extraction(file_obs, result, action_result)
         if action_result.get("action") == "moved" and auto_index:
             _index_after_move(Path(action_result["destination"]), result, table_rag_db, index_sensitive)
 
@@ -268,9 +352,9 @@ def run_agent(
 
 
 def _make_asker(file_obs: dict, classification: dict, db: str, reader: str | None, index_sensitive: bool):
-    """table-rag fallback for invoice fields: only with a reader model, which can answer free questions."""
+    """table-rag fallback for missing fields: only with a reader model, which can answer free questions."""
     path = Path(file_obs.get("path", ""))
-    if not reader or path.suffix.lower() != ".pdf" or not _is_invoice(classification):
+    if not reader or path.suffix.lower() != ".pdf" or document_type(classification) is None:
         return None
     if not table_rag_available() or (classification.get("is_sensitive") and not index_sensitive):
         return None
@@ -282,9 +366,9 @@ def _make_asker(file_obs: dict, classification: dict, db: str, reader: str | Non
     return make_document_asker(path, db=db, reader=reader)
 
 
-def _record_invoice(file_obs: dict, classification: dict, action_result: dict) -> None:
-    """Save the invoice record for reports, and queue it for review when needed."""
-    record = classification.get("invoice_extraction")
+def _record_extraction(file_obs: dict, classification: dict, action_result: dict) -> None:
+    """Save the extraction record for reports, and queue it for review when needed."""
+    record = classification.get("invoice_extraction") or classification.get("document_extraction")
     if not record:
         return
     moved = action_result.get("action") == "moved"
@@ -292,8 +376,8 @@ def _record_invoice(file_obs: dict, classification: dict, action_result: dict) -
     append_extraction({"name": file_obs["name"], "path": path, "action": action_result.get("action"),
                        "category": classification.get("category"), **record})
     if record.get("needs_review"):
-        append_review({"name": file_obs["name"], "path": path, "status": "pending",
-                       "reasons": record.get("review_reasons", [])})
+        append_review({"name": file_obs["name"], "path": path, "doc_type": record.get("doc_type", "invoice"),
+                       "status": "pending", "reasons": record.get("review_reasons", [])})
 
 
 def run_undo(table_rag_db: str = str(DEFAULT_DB), auto_index: bool = True) -> None:
@@ -377,7 +461,7 @@ def run_table_rag_ask(
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="LLM-powered Desktop Organiser")
+    parser = argparse.ArgumentParser(description="Local IDP agent: classify, extract, check and file documents")
 
     parser.add_argument("--move", action="store_true", help="Actually move files (default is dry run)")
     parser.add_argument("--feedback", action="store_true", help="Ask for corrections after each classification")
@@ -396,11 +480,11 @@ if __name__ == "__main__":
     parser.add_argument("--index-sensitive", action="store_true",
                         help="Also index documents flagged as sensitive")
     parser.add_argument("--report", choices=REPORTS,
-                        help="Report across processed invoices: invoices, spend-by-vendor, vat-summary, review")
+                        help="Report across processed documents: documents, invoices, spend-by-vendor, vat-summary, review")
     parser.add_argument("--export", metavar="FILE",
                         help="With --report: write the rows to a .csv or .json file")
     parser.add_argument("--review", action="store_true",
-                        help="List invoices waiting for human review")
+                        help="List documents waiting for human review")
 
     parser.add_argument("--table-rag-index", nargs="+", metavar="PATH",
                         help="Index PDF file(s) or folder with table-rag")

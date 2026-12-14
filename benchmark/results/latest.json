@@ -1,0 +1,1356 @@
+{
+  "corpus": "/tmp/tmpx730qyc6",
+  "with_llm": false,
+  "seconds": 2.37,
+  "overall": {
+    "documents": 100,
+    "classification_accuracy": 1.0,
+    "fields": {
+      "accuracy": 0.9364,
+      "precision": 1.0,
+      "correct": 662,
+      "wrong": 0,
+      "missed": 45,
+      "spurious": 0
+    },
+    "baseline_text_only": {
+      "accuracy": 0.4484,
+      "precision": 1.0,
+      "correct": 317,
+      "wrong": 0,
+      "missed": 390,
+      "spurious": 0
+    },
+    "documents_all_fields_correct": 0.88,
+    "line_item_count_correct": 0.88,
+    "clean_documents_verified": 0.9221,
+    "injected_errors_detected": 0.913,
+    "review_precision": 0.9545,
+    "review_recall": 0.913,
+    "false_reviews": 1
+  },
+  "slices": {
+    "doc_type": {
+      "bank_statement": {
+        "documents": 25,
+        "classification_accuracy": 1.0,
+        "fields": {
+          "accuracy": 0.958,
+          "precision": 1.0,
+          "correct": 137,
+          "wrong": 0,
+          "missed": 6,
+          "spurious": 0
+        },
+        "baseline_text_only": {
+          "accuracy": 0.5315,
+          "precision": 1.0,
+          "correct": 76,
+          "wrong": 0,
+          "missed": 67,
+          "spurious": 0
+        },
+        "documents_all_fields_correct": 0.88,
+        "line_item_count_correct": 0.88,
+        "clean_documents_verified": 0.8571,
+        "injected_errors_detected": 1.0,
+        "review_precision": 1.0,
+        "review_recall": 1.0,
+        "false_reviews": 0
+      },
+      "invoice": {
+        "documents": 25,
+        "classification_accuracy": 1.0,
+        "fields": {
+          "accuracy": 0.9385,
+          "precision": 1.0,
+          "correct": 183,
+          "wrong": 0,
+          "missed": 12,
+          "spurious": 0
+        },
+        "baseline_text_only": {
+          "accuracy": 0.4974,
+          "precision": 1.0,
+          "correct": 97,
+          "wrong": 0,
+          "missed": 98,
+          "spurious": 0
+        },
+        "documents_all_fields_correct": 0.88,
+        "line_item_count_correct": 0.88,
+        "clean_documents_verified": 0.9333,
+        "injected_errors_detected": 0.9,
+        "review_precision": 0.9,
+        "review_recall": 0.9,
+        "false_reviews": 1
+      },
+      "payslip": {
+        "documents": 25,
+        "classification_accuracy": 1.0,
+        "fields": {
+          "accuracy": 0.9467,
+          "precision": 1.0,
+          "correct": 160,
+          "wrong": 0,
+          "missed": 9,
+          "spurious": 0
+        },
+        "baseline_text_only": {
+          "accuracy": 0.5562,
+          "precision": 1.0,
+          "correct": 94,
+          "wrong": 0,
+          "missed": 75,
+          "spurious": 0
+        },
+        "documents_all_fields_correct": 0.88,
+        "line_item_count_correct": 0.88,
+        "clean_documents_verified": 1.0,
+        "injected_errors_detected": 1.0,
+        "review_precision": 1.0,
+        "review_recall": 1.0,
+        "false_reviews": 0
+      },
+      "receipt": {
+        "documents": 25,
+        "classification_accuracy": 1.0,
+        "fields": {
+          "accuracy": 0.91,
+          "precision": 1.0,
+          "correct": 182,
+          "wrong": 0,
+          "missed": 18,
+          "spurious": 0
+        },
+        "baseline_text_only": {
+          "accuracy": 0.25,
+          "precision": 1.0,
+          "correct": 50,
+          "wrong": 0,
+          "missed": 150,
+          "spurious": 0
+        },
+        "documents_all_fields_correct": 0.88,
+        "line_item_count_correct": 0.88,
+        "clean_documents_verified": 0.9048,
+        "injected_errors_detected": 0.75,
+        "review_precision": 1.0,
+        "review_recall": 0.75,
+        "false_reviews": 0
+      }
+    },
+    "fmt": {
+      "csv": {
+        "documents": 3,
+        "classification_accuracy": 1.0,
+        "fields": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "correct": 6,
+          "wrong": 0,
+          "missed": 0,
+          "spurious": 0
+        },
+        "baseline_text_only": {
+          "accuracy": 0.0,
+          "precision": null,
+          "correct": 0,
+          "wrong": 0,
+          "missed": 6,
+          "spurious": 0
+        },
+        "documents_all_fields_correct": 1.0,
+        "line_item_count_correct": 1.0,
+        "clean_documents_verified": 1.0,
+        "injected_errors_detected": null,
+        "review_precision": null,
+        "review_recall": null,
+        "false_reviews": 0
+      },
+      "docx": {
+        "documents": 3,
+        "classification_accuracy": 1.0,
+        "fields": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "correct": 24,
+          "wrong": 0,
+          "missed": 0,
+          "spurious": 0
+        },
+        "baseline_text_only": {
+          "accuracy": 0.25,
+          "precision": 1.0,
+          "correct": 6,
+          "wrong": 0,
+          "missed": 18,
+          "spurious": 0
+        },
+        "documents_all_fields_correct": 1.0,
+        "line_item_count_correct": 1.0,
+        "clean_documents_verified": 1.0,
+        "injected_errors_detected": 1.0,
+        "review_precision": 1.0,
+        "review_recall": 1.0,
+        "false_reviews": 0
+      },
+      "pdf": {
+        "documents": 79,
+        "classification_accuracy": 1.0,
+        "fields": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "correct": 576,
+          "wrong": 0,
+          "missed": 0,
+          "spurious": 0
+        },
+        "baseline_text_only": {
+          "accuracy": 0.4688,
+          "precision": 1.0,
+          "correct": 270,
+          "wrong": 0,
+          "missed": 306,
+          "spurious": 0
+        },
+        "documents_all_fields_correct": 1.0,
+        "line_item_count_correct": 1.0,
+        "clean_documents_verified": 1.0,
+        "injected_errors_detected": 1.0,
+        "review_precision": 1.0,
+        "review_recall": 1.0,
+        "false_reviews": 0
+      },
+      "pdf_borderless": {
+        "documents": 12,
+        "classification_accuracy": 1.0,
+        "fields": {
+          "accuracy": 0.4767,
+          "precision": 1.0,
+          "correct": 41,
+          "wrong": 0,
+          "missed": 45,
+          "spurious": 0
+        },
+        "baseline_text_only": {
+          "accuracy": 0.4767,
+          "precision": 1.0,
+          "correct": 41,
+          "wrong": 0,
+          "missed": 45,
+          "spurious": 0
+        },
+        "documents_all_fields_correct": 0.0,
+        "line_item_count_correct": 0.0,
+        "clean_documents_verified": 0.25,
+        "injected_errors_detected": 0.5,
+        "review_precision": 0.6667,
+        "review_recall": 0.5,
+        "false_reviews": 1
+      },
+      "xlsx": {
+        "documents": 3,
+        "classification_accuracy": 1.0,
+        "fields": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "correct": 15,
+          "wrong": 0,
+          "missed": 0,
+          "spurious": 0
+        },
+        "baseline_text_only": {
+          "accuracy": 0.0,
+          "precision": null,
+          "correct": 0,
+          "wrong": 0,
+          "missed": 15,
+          "spurious": 0
+        },
+        "documents_all_fields_correct": 1.0,
+        "line_item_count_correct": 1.0,
+        "clean_documents_verified": 1.0,
+        "injected_errors_detected": 1.0,
+        "review_precision": 1.0,
+        "review_recall": 1.0,
+        "false_reviews": 0
+      }
+    },
+    "lang": {
+      "de": {
+        "documents": 48,
+        "classification_accuracy": 1.0,
+        "fields": {
+          "accuracy": 0.8653,
+          "precision": 1.0,
+          "correct": 289,
+          "wrong": 0,
+          "missed": 45,
+          "spurious": 0
+        },
+        "baseline_text_only": {
+          "accuracy": 0.4341,
+          "precision": 1.0,
+          "correct": 145,
+          "wrong": 0,
+          "missed": 189,
+          "spurious": 0
+        },
+        "documents_all_fields_correct": 0.75,
+        "line_item_count_correct": 0.75,
+        "clean_documents_verified": 0.8537,
+        "injected_errors_detected": 0.7143,
+        "review_precision": 0.8333,
+        "review_recall": 0.7143,
+        "false_reviews": 1
+      },
+      "en": {
+        "documents": 52,
+        "classification_accuracy": 1.0,
+        "fields": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "correct": 373,
+          "wrong": 0,
+          "missed": 0,
+          "spurious": 0
+        },
+        "baseline_text_only": {
+          "accuracy": 0.4611,
+          "precision": 1.0,
+          "correct": 172,
+          "wrong": 0,
+          "missed": 201,
+          "spurious": 0
+        },
+        "documents_all_fields_correct": 1.0,
+        "line_item_count_correct": 1.0,
+        "clean_documents_verified": 1.0,
+        "injected_errors_detected": 1.0,
+        "review_precision": 1.0,
+        "review_recall": 1.0,
+        "false_reviews": 0
+      }
+    },
+    "layout": {
+      "bank_statement/debit-credit/balances-in-table": {
+        "documents": 11,
+        "classification_accuracy": 1.0,
+        "fields": {
+          "accuracy": 0.8868,
+          "precision": 1.0,
+          "correct": 47,
+          "wrong": 0,
+          "missed": 6,
+          "spurious": 0
+        },
+        "baseline_text_only": {
+          "accuracy": 0.5283,
+          "precision": 1.0,
+          "correct": 28,
+          "wrong": 0,
+          "missed": 25,
+          "spurious": 0
+        },
+        "documents_all_fields_correct": 0.7273,
+        "line_item_count_correct": 0.7273,
+        "clean_documents_verified": 0.6667,
+        "injected_errors_detected": 1.0,
+        "review_precision": 1.0,
+        "review_recall": 1.0,
+        "false_reviews": 0
+      },
+      "bank_statement/debit-credit/summary": {
+        "documents": 4,
+        "classification_accuracy": 1.0,
+        "fields": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "correct": 30,
+          "wrong": 0,
+          "missed": 0,
+          "spurious": 0
+        },
+        "baseline_text_only": {
+          "accuracy": 0.5333,
+          "precision": 1.0,
+          "correct": 16,
+          "wrong": 0,
+          "missed": 14,
+          "spurious": 0
+        },
+        "documents_all_fields_correct": 1.0,
+        "line_item_count_correct": 1.0,
+        "clean_documents_verified": 1.0,
+        "injected_errors_detected": null,
+        "review_precision": null,
+        "review_recall": null,
+        "false_reviews": 0
+      },
+      "bank_statement/signed-amount/balances-in-table": {
+        "documents": 6,
+        "classification_accuracy": 1.0,
+        "fields": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "correct": 34,
+          "wrong": 0,
+          "missed": 0,
+          "spurious": 0
+        },
+        "baseline_text_only": {
+          "accuracy": 0.4706,
+          "precision": 1.0,
+          "correct": 16,
+          "wrong": 0,
+          "missed": 18,
+          "spurious": 0
+        },
+        "documents_all_fields_correct": 1.0,
+        "line_item_count_correct": 1.0,
+        "clean_documents_verified": 1.0,
+        "injected_errors_detected": 1.0,
+        "review_precision": 1.0,
+        "review_recall": 1.0,
+        "false_reviews": 0
+      },
+      "bank_statement/signed-amount/summary": {
+        "documents": 4,
+        "classification_accuracy": 1.0,
+        "fields": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "correct": 26,
+          "wrong": 0,
+          "missed": 0,
+          "spurious": 0
+        },
+        "baseline_text_only": {
+          "accuracy": 0.6154,
+          "precision": 1.0,
+          "correct": 16,
+          "wrong": 0,
+          "missed": 10,
+          "spurious": 0
+        },
+        "documents_all_fields_correct": 1.0,
+        "line_item_count_correct": 1.0,
+        "clean_documents_verified": 1.0,
+        "injected_errors_detected": 1.0,
+        "review_precision": 1.0,
+        "review_recall": 1.0,
+        "false_reviews": 0
+      },
+      "invoice/header/totals-in-table": {
+        "documents": 3,
+        "classification_accuracy": 1.0,
+        "fields": {
+          "accuracy": 0.75,
+          "precision": 1.0,
+          "correct": 18,
+          "wrong": 0,
+          "missed": 6,
+          "spurious": 0
+        },
+        "baseline_text_only": {
+          "accuracy": 0.25,
+          "precision": 1.0,
+          "correct": 6,
+          "wrong": 0,
+          "missed": 18,
+          "spurious": 0
+        },
+        "documents_all_fields_correct": 0.6667,
+        "line_item_count_correct": 0.6667,
+        "clean_documents_verified": 0.6667,
+        "injected_errors_detected": null,
+        "review_precision": 0.0,
+        "review_recall": null,
+        "false_reviews": 1
+      },
+      "invoice/header/totals-separate": {
+        "documents": 5,
+        "classification_accuracy": 1.0,
+        "fields": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "correct": 38,
+          "wrong": 0,
+          "missed": 0,
+          "spurious": 0
+        },
+        "baseline_text_only": {
+          "accuracy": 0.2895,
+          "precision": 1.0,
+          "correct": 11,
+          "wrong": 0,
+          "missed": 27,
+          "spurious": 0
+        },
+        "documents_all_fields_correct": 1.0,
+        "line_item_count_correct": 1.0,
+        "clean_documents_verified": 1.0,
+        "injected_errors_detected": 1.0,
+        "review_precision": 1.0,
+        "review_recall": 1.0,
+        "false_reviews": 0
+      },
+      "invoice/kv/totals-in-table": {
+        "documents": 4,
+        "classification_accuracy": 1.0,
+        "fields": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "correct": 31,
+          "wrong": 0,
+          "missed": 0,
+          "spurious": 0
+        },
+        "baseline_text_only": {
+          "accuracy": 0.5806,
+          "precision": 1.0,
+          "correct": 18,
+          "wrong": 0,
+          "missed": 13,
+          "spurious": 0
+        },
+        "documents_all_fields_correct": 1.0,
+        "line_item_count_correct": 1.0,
+        "clean_documents_verified": 1.0,
+        "injected_errors_detected": 1.0,
+        "review_precision": 1.0,
+        "review_recall": 1.0,
+        "false_reviews": 0
+      },
+      "invoice/kv/totals-separate": {
+        "documents": 7,
+        "classification_accuracy": 1.0,
+        "fields": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "correct": 56,
+          "wrong": 0,
+          "missed": 0,
+          "spurious": 0
+        },
+        "baseline_text_only": {
+          "accuracy": 0.5714,
+          "precision": 1.0,
+          "correct": 32,
+          "wrong": 0,
+          "missed": 24,
+          "spurious": 0
+        },
+        "documents_all_fields_correct": 1.0,
+        "line_item_count_correct": 1.0,
+        "clean_documents_verified": 1.0,
+        "injected_errors_detected": 1.0,
+        "review_precision": 1.0,
+        "review_recall": 1.0,
+        "false_reviews": 0
+      },
+      "invoice/text/totals-in-table": {
+        "documents": 5,
+        "classification_accuracy": 1.0,
+        "fields": {
+          "accuracy": 0.9231,
+          "precision": 1.0,
+          "correct": 36,
+          "wrong": 0,
+          "missed": 3,
+          "spurious": 0
+        },
+        "baseline_text_only": {
+          "accuracy": 0.6667,
+          "precision": 1.0,
+          "correct": 26,
+          "wrong": 0,
+          "missed": 13,
+          "spurious": 0
+        },
+        "documents_all_fields_correct": 0.8,
+        "line_item_count_correct": 0.8,
+        "clean_documents_verified": 1.0,
+        "injected_errors_detected": 0.6667,
+        "review_precision": 1.0,
+        "review_recall": 0.6667,
+        "false_reviews": 0
+      },
+      "invoice/text/totals-separate": {
+        "documents": 1,
+        "classification_accuracy": 1.0,
+        "fields": {
+          "accuracy": 0.5714,
+          "precision": 1.0,
+          "correct": 4,
+          "wrong": 0,
+          "missed": 3,
+          "spurious": 0
+        },
+        "baseline_text_only": {
+          "accuracy": 0.5714,
+          "precision": 1.0,
+          "correct": 4,
+          "wrong": 0,
+          "missed": 3,
+          "spurious": 0
+        },
+        "documents_all_fields_correct": 0.0,
+        "line_item_count_correct": 0.0,
+        "clean_documents_verified": null,
+        "injected_errors_detected": 1.0,
+        "review_precision": 1.0,
+        "review_recall": 1.0,
+        "false_reviews": 0
+      },
+      "payslip/deductions-summed": {
+        "documents": 6,
+        "classification_accuracy": 1.0,
+        "fields": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "correct": 36,
+          "wrong": 0,
+          "missed": 0,
+          "spurious": 0
+        },
+        "baseline_text_only": {
+          "accuracy": 0.5,
+          "precision": 1.0,
+          "correct": 18,
+          "wrong": 0,
+          "missed": 18,
+          "spurious": 0
+        },
+        "documents_all_fields_correct": 1.0,
+        "line_item_count_correct": 1.0,
+        "clean_documents_verified": 1.0,
+        "injected_errors_detected": 1.0,
+        "review_precision": 1.0,
+        "review_recall": 1.0,
+        "false_reviews": 0
+      },
+      "payslip/with-total-deductions": {
+        "documents": 19,
+        "classification_accuracy": 1.0,
+        "fields": {
+          "accuracy": 0.9323,
+          "precision": 1.0,
+          "correct": 124,
+          "wrong": 0,
+          "missed": 9,
+          "spurious": 0
+        },
+        "baseline_text_only": {
+          "accuracy": 0.5714,
+          "precision": 1.0,
+          "correct": 76,
+          "wrong": 0,
+          "missed": 57,
+          "spurious": 0
+        },
+        "documents_all_fields_correct": 0.8421,
+        "line_item_count_correct": 0.8421,
+        "clean_documents_verified": 1.0,
+        "injected_errors_detected": 1.0,
+        "review_precision": 1.0,
+        "review_recall": 1.0,
+        "false_reviews": 0
+      },
+      "receipt/price-only": {
+        "documents": 10,
+        "classification_accuracy": 1.0,
+        "fields": {
+          "accuracy": 0.925,
+          "precision": 1.0,
+          "correct": 74,
+          "wrong": 0,
+          "missed": 6,
+          "spurious": 0
+        },
+        "baseline_text_only": {
+          "accuracy": 0.25,
+          "precision": 1.0,
+          "correct": 20,
+          "wrong": 0,
+          "missed": 60,
+          "spurious": 0
+        },
+        "documents_all_fields_correct": 0.9,
+        "line_item_count_correct": 0.9,
+        "clean_documents_verified": 1.0,
+        "injected_errors_detected": 0.0,
+        "review_precision": null,
+        "review_recall": 0.0,
+        "false_reviews": 0
+      },
+      "receipt/qty": {
+        "documents": 15,
+        "classification_accuracy": 1.0,
+        "fields": {
+          "accuracy": 0.9,
+          "precision": 1.0,
+          "correct": 108,
+          "wrong": 0,
+          "missed": 12,
+          "spurious": 0
+        },
+        "baseline_text_only": {
+          "accuracy": 0.25,
+          "precision": 1.0,
+          "correct": 30,
+          "wrong": 0,
+          "missed": 90,
+          "spurious": 0
+        },
+        "documents_all_fields_correct": 0.8667,
+        "line_item_count_correct": 0.8667,
+        "clean_documents_verified": 0.8333,
+        "injected_errors_detected": 1.0,
+        "review_precision": 1.0,
+        "review_recall": 1.0,
+        "false_reviews": 0
+      }
+    }
+  },
+  "per_field": {
+    "bank_statement.account_holder": {
+      "accuracy": 0.8636,
+      "precision": 1.0,
+      "correct": 19,
+      "wrong": 0,
+      "missed": 3,
+      "spurious": 0
+    },
+    "bank_statement.closing_balance": {
+      "accuracy": 1.0,
+      "precision": 1.0,
+      "correct": 25,
+      "wrong": 0,
+      "missed": 0,
+      "spurious": 0
+    },
+    "bank_statement.currency": {
+      "accuracy": 1.0,
+      "precision": 1.0,
+      "correct": 19,
+      "wrong": 0,
+      "missed": 0,
+      "spurious": 0
+    },
+    "bank_statement.iban": {
+      "accuracy": 1.0,
+      "precision": 1.0,
+      "correct": 22,
+      "wrong": 0,
+      "missed": 0,
+      "spurious": 0
+    },
+    "bank_statement.opening_balance": {
+      "accuracy": 1.0,
+      "precision": 1.0,
+      "correct": 25,
+      "wrong": 0,
+      "missed": 0,
+      "spurious": 0
+    },
+    "bank_statement.statement_period": {
+      "accuracy": 0.8636,
+      "precision": 1.0,
+      "correct": 19,
+      "wrong": 0,
+      "missed": 3,
+      "spurious": 0
+    },
+    "bank_statement.total_credits": {
+      "accuracy": 1.0,
+      "precision": 1.0,
+      "correct": 4,
+      "wrong": 0,
+      "missed": 0,
+      "spurious": 0
+    },
+    "bank_statement.total_debits": {
+      "accuracy": 1.0,
+      "precision": 1.0,
+      "correct": 4,
+      "wrong": 0,
+      "missed": 0,
+      "spurious": 0
+    },
+    "invoice.currency": {
+      "accuracy": 1.0,
+      "precision": 1.0,
+      "correct": 25,
+      "wrong": 0,
+      "missed": 0,
+      "spurious": 0
+    },
+    "invoice.due_date": {
+      "accuracy": 0.96,
+      "precision": 1.0,
+      "correct": 24,
+      "wrong": 0,
+      "missed": 1,
+      "spurious": 0
+    },
+    "invoice.invoice_id": {
+      "accuracy": 0.95,
+      "precision": 1.0,
+      "correct": 19,
+      "wrong": 0,
+      "missed": 1,
+      "spurious": 0
+    },
+    "invoice.net_amount": {
+      "accuracy": 0.88,
+      "precision": 1.0,
+      "correct": 22,
+      "wrong": 0,
+      "missed": 3,
+      "spurious": 0
+    },
+    "invoice.total_amount": {
+      "accuracy": 1.0,
+      "precision": 1.0,
+      "correct": 25,
+      "wrong": 0,
+      "missed": 0,
+      "spurious": 0
+    },
+    "invoice.vat_amount": {
+      "accuracy": 0.88,
+      "precision": 1.0,
+      "correct": 22,
+      "wrong": 0,
+      "missed": 3,
+      "spurious": 0
+    },
+    "invoice.vat_rate": {
+      "accuracy": 0.88,
+      "precision": 1.0,
+      "correct": 22,
+      "wrong": 0,
+      "missed": 3,
+      "spurious": 0
+    },
+    "invoice.vendor": {
+      "accuracy": 0.96,
+      "precision": 1.0,
+      "correct": 24,
+      "wrong": 0,
+      "missed": 1,
+      "spurious": 0
+    },
+    "payslip.currency": {
+      "accuracy": 1.0,
+      "precision": 1.0,
+      "correct": 25,
+      "wrong": 0,
+      "missed": 0,
+      "spurious": 0
+    },
+    "payslip.employee": {
+      "accuracy": 0.88,
+      "precision": 1.0,
+      "correct": 22,
+      "wrong": 0,
+      "missed": 3,
+      "spurious": 0
+    },
+    "payslip.employer": {
+      "accuracy": 0.88,
+      "precision": 1.0,
+      "correct": 22,
+      "wrong": 0,
+      "missed": 3,
+      "spurious": 0
+    },
+    "payslip.gross_pay": {
+      "accuracy": 1.0,
+      "precision": 1.0,
+      "correct": 25,
+      "wrong": 0,
+      "missed": 0,
+      "spurious": 0
+    },
+    "payslip.net_pay": {
+      "accuracy": 1.0,
+      "precision": 1.0,
+      "correct": 25,
+      "wrong": 0,
+      "missed": 0,
+      "spurious": 0
+    },
+    "payslip.pay_period": {
+      "accuracy": 0.88,
+      "precision": 1.0,
+      "correct": 22,
+      "wrong": 0,
+      "missed": 3,
+      "spurious": 0
+    },
+    "payslip.total_deductions": {
+      "accuracy": 1.0,
+      "precision": 1.0,
+      "correct": 19,
+      "wrong": 0,
+      "missed": 0,
+      "spurious": 0
+    },
+    "receipt.currency": {
+      "accuracy": 1.0,
+      "precision": 1.0,
+      "correct": 25,
+      "wrong": 0,
+      "missed": 0,
+      "spurious": 0
+    },
+    "receipt.date": {
+      "accuracy": 0.88,
+      "precision": 1.0,
+      "correct": 22,
+      "wrong": 0,
+      "missed": 3,
+      "spurious": 0
+    },
+    "receipt.merchant": {
+      "accuracy": 0.88,
+      "precision": 1.0,
+      "correct": 22,
+      "wrong": 0,
+      "missed": 3,
+      "spurious": 0
+    },
+    "receipt.payment_method": {
+      "accuracy": 0.88,
+      "precision": 1.0,
+      "correct": 22,
+      "wrong": 0,
+      "missed": 3,
+      "spurious": 0
+    },
+    "receipt.receipt_no": {
+      "accuracy": 0.88,
+      "precision": 1.0,
+      "correct": 22,
+      "wrong": 0,
+      "missed": 3,
+      "spurious": 0
+    },
+    "receipt.total_amount": {
+      "accuracy": 1.0,
+      "precision": 1.0,
+      "correct": 25,
+      "wrong": 0,
+      "missed": 0,
+      "spurious": 0
+    },
+    "receipt.vat_amount": {
+      "accuracy": 0.88,
+      "precision": 1.0,
+      "correct": 22,
+      "wrong": 0,
+      "missed": 3,
+      "spurious": 0
+    },
+    "receipt.vat_rate": {
+      "accuracy": 0.88,
+      "precision": 1.0,
+      "correct": 22,
+      "wrong": 0,
+      "missed": 3,
+      "spurious": 0
+    }
+  },
+  "failures": [
+    {
+      "file": "invoice_007.pdf",
+      "doc_type": "invoice",
+      "predicted_type": "invoice",
+      "fmt": "pdf_borderless",
+      "layout": "text/totals-in-table",
+      "injected_error": "wrong_total",
+      "expect_review": true,
+      "needs_review": false,
+      "review_reasons": [],
+      "fields": {
+        "vat_rate": {
+          "truth": 0.07,
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "net_amount": {
+          "truth": 12241.53,
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "vat_amount": {
+          "truth": 856.91,
+          "predicted": null,
+          "outcome": "missed"
+        }
+      }
+    },
+    {
+      "file": "invoice_015.pdf",
+      "doc_type": "invoice",
+      "predicted_type": "invoice",
+      "fmt": "pdf_borderless",
+      "layout": "header/totals-in-table",
+      "injected_error": null,
+      "expect_review": false,
+      "needs_review": true,
+      "review_reasons": [
+        "missing required field(s): invoice_id"
+      ],
+      "fields": {
+        "vendor": {
+          "truth": "Nordlicht GmbH",
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "invoice_id": {
+          "truth": "RE-2026-787",
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "vat_rate": {
+          "truth": 0.19,
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "due_date": {
+          "truth": "08.07.2027",
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "net_amount": {
+          "truth": 4607.87,
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "vat_amount": {
+          "truth": 875.5,
+          "predicted": null,
+          "outcome": "missed"
+        }
+      }
+    },
+    {
+      "file": "invoice_023.pdf",
+      "doc_type": "invoice",
+      "predicted_type": "invoice",
+      "fmt": "pdf_borderless",
+      "layout": "text/totals-separate",
+      "injected_error": "missing_id",
+      "expect_review": true,
+      "needs_review": true,
+      "review_reasons": [
+        "missing required field(s): invoice_id"
+      ],
+      "fields": {
+        "vat_rate": {
+          "truth": 0.07,
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "net_amount": {
+          "truth": 11303.41,
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "vat_amount": {
+          "truth": 791.24,
+          "predicted": null,
+          "outcome": "missed"
+        }
+      }
+    },
+    {
+      "file": "receipt_007.pdf",
+      "doc_type": "receipt",
+      "predicted_type": "receipt",
+      "fmt": "pdf_borderless",
+      "layout": "qty",
+      "injected_error": null,
+      "expect_review": false,
+      "needs_review": false,
+      "review_reasons": [],
+      "fields": {
+        "merchant": {
+          "truth": "City Grocer",
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "receipt_no": {
+          "truth": "94474",
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "date": {
+          "truth": "28.05.2026",
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "vat_rate": {
+          "truth": 0.19,
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "vat_amount": {
+          "truth": 3.62,
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "payment_method": {
+          "truth": "Bar",
+          "predicted": null,
+          "outcome": "missed"
+        }
+      }
+    },
+    {
+      "file": "receipt_015.pdf",
+      "doc_type": "receipt",
+      "predicted_type": "receipt",
+      "fmt": "pdf_borderless",
+      "layout": "price-only",
+      "injected_error": "wrong_total",
+      "expect_review": true,
+      "needs_review": false,
+      "review_reasons": [],
+      "fields": {
+        "merchant": {
+          "truth": "City Grocer",
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "receipt_no": {
+          "truth": "74611",
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "date": {
+          "truth": "02.12.2026",
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "vat_rate": {
+          "truth": 0.19,
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "vat_amount": {
+          "truth": 8.25,
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "payment_method": {
+          "truth": "Bar",
+          "predicted": null,
+          "outcome": "missed"
+        }
+      }
+    },
+    {
+      "file": "receipt_023.pdf",
+      "doc_type": "receipt",
+      "predicted_type": "receipt",
+      "fmt": "pdf_borderless",
+      "layout": "qty",
+      "injected_error": null,
+      "expect_review": false,
+      "needs_review": false,
+      "review_reasons": [],
+      "fields": {
+        "merchant": {
+          "truth": "City Grocer",
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "receipt_no": {
+          "truth": "42415",
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "date": {
+          "truth": "14.02.2026",
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "vat_rate": {
+          "truth": 0.19,
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "vat_amount": {
+          "truth": 10.1,
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "payment_method": {
+          "truth": "Karte",
+          "predicted": null,
+          "outcome": "missed"
+        }
+      }
+    },
+    {
+      "file": "statement_007.pdf",
+      "doc_type": "bank_statement",
+      "predicted_type": "bank_statement",
+      "fmt": "pdf_borderless",
+      "layout": "debit-credit/balances-in-table",
+      "injected_error": null,
+      "expect_review": false,
+      "needs_review": false,
+      "review_reasons": [],
+      "fields": {
+        "account_holder": {
+          "truth": "Jordan Sample",
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "statement_period": {
+          "truth": "01.03.2026 - 28.03.2026",
+          "predicted": null,
+          "outcome": "missed"
+        }
+      }
+    },
+    {
+      "file": "statement_015.pdf",
+      "doc_type": "bank_statement",
+      "predicted_type": "bank_statement",
+      "fmt": "pdf_borderless",
+      "layout": "debit-credit/balances-in-table",
+      "injected_error": null,
+      "expect_review": false,
+      "needs_review": false,
+      "review_reasons": [],
+      "fields": {
+        "account_holder": {
+          "truth": "Jordan Sample",
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "statement_period": {
+          "truth": "01.11.2026 - 28.11.2026",
+          "predicted": null,
+          "outcome": "missed"
+        }
+      }
+    },
+    {
+      "file": "statement_023.pdf",
+      "doc_type": "bank_statement",
+      "predicted_type": "bank_statement",
+      "fmt": "pdf_borderless",
+      "layout": "debit-credit/balances-in-table",
+      "injected_error": null,
+      "expect_review": false,
+      "needs_review": false,
+      "review_reasons": [],
+      "fields": {
+        "account_holder": {
+          "truth": "Jordan Sample",
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "statement_period": {
+          "truth": "01.01.2026 - 28.01.2026",
+          "predicted": null,
+          "outcome": "missed"
+        }
+      }
+    },
+    {
+      "file": "payslip_007.pdf",
+      "doc_type": "payslip",
+      "predicted_type": "payslip",
+      "fmt": "pdf_borderless",
+      "layout": "with-total-deductions",
+      "injected_error": "wrong_net",
+      "expect_review": true,
+      "needs_review": true,
+      "review_reasons": [
+        "numbers do not add up: gross - deductions = net"
+      ],
+      "fields": {
+        "employee": {
+          "truth": "Jordan Sample",
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "employer": {
+          "truth": "Bergmann Consulting",
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "pay_period": {
+          "truth": "Juni 2026",
+          "predicted": null,
+          "outcome": "missed"
+        }
+      }
+    },
+    {
+      "file": "payslip_015.pdf",
+      "doc_type": "payslip",
+      "predicted_type": "payslip",
+      "fmt": "pdf_borderless",
+      "layout": "with-total-deductions",
+      "injected_error": null,
+      "expect_review": false,
+      "needs_review": false,
+      "review_reasons": [],
+      "fields": {
+        "employee": {
+          "truth": "Max Mustermann",
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "employer": {
+          "truth": "Stadtwerke Beispielstadt",
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "pay_period": {
+          "truth": "Juni 2026",
+          "predicted": null,
+          "outcome": "missed"
+        }
+      }
+    },
+    {
+      "file": "payslip_023.pdf",
+      "doc_type": "payslip",
+      "predicted_type": "payslip",
+      "fmt": "pdf_borderless",
+      "layout": "with-total-deductions",
+      "injected_error": null,
+      "expect_review": false,
+      "needs_review": false,
+      "review_reasons": [],
+      "fields": {
+        "employee": {
+          "truth": "Namita Example",
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "employer": {
+          "truth": "Nordlicht GmbH",
+          "predicted": null,
+          "outcome": "missed"
+        },
+        "pay_period": {
+          "truth": "November 2026",
+          "predicted": null,
+          "outcome": "missed"
+        }
+      }
+    }
+  ]
+}

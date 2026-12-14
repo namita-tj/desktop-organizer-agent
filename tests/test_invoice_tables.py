@@ -135,12 +135,26 @@ class TestInvoiceRecord:
         assert record["confidence"] == 1.0
         assert record["field_sources"]["total_amount"]["cells"]["Amount"] == "1,428.00"
 
-    def test_real_conflict_goes_to_review_and_table_wins(self):
+    def test_numeric_conflict_settled_by_the_arithmetic(self):
         regex = {**EMPTY, "invoice_id": "INV-2026-001", "total_amount": 1200.0}  # regex read "Subtotal"
         record = build_invoice_record(regex, tables())
         assert record["fields"]["total_amount"] == 1428.0
-        assert record["needs_review"] is True
+        assert record["conflicts"][0]["resolved_by"] == "checks"
+        assert record["needs_review"] is False
+
+    def test_numeric_conflict_without_passing_checks_goes_to_review(self):
+        regex = {**EMPTY, "invoice_id": "INV-2026-001", "total_amount": 1428.0}
+        record = build_invoice_record(regex, tables(total="1,482.00"))
+        assert record["fields"]["total_amount"] == 1482.0  # the table still wins ...
+        assert record["needs_review"] is True             # ... but a human has to look
         assert any("total_amount" in r for r in record["review_reasons"])
+
+    def test_text_conflict_is_never_settled_by_numbers(self):
+        regex = {**EMPTY, "invoice_id": "INV-9999-999", "total_amount": 1428.0}
+        record = build_invoice_record(regex, tables())
+        assert record["reconciliation"]["status"] == "ok"
+        assert record["needs_review"] is True
+        assert any("invoice_id" in r for r in record["review_reasons"])
 
     def test_wrong_printed_total_goes_to_review(self):
         record = build_invoice_record(dict(EMPTY), tables(total="1,482.00"))

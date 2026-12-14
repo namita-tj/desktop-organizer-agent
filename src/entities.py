@@ -49,11 +49,17 @@ def _find_references(text: str) -> list[str]:
 def _infer_document_type(text: str) -> str:
     text_lower = text.lower()
     signals = {
-        "invoice": ["invoice", "bill to", "due date", "payment terms", "total due"],
+        "invoice": ["invoice", "bill to", "due date", "payment terms", "total due", "rechnungsnummer",
+                    "rechnungsbetrag", "zwischensumme", "nettobetrag", "zahlbar bis", "gesamtbetrag"],
+        "bank_statement": ["statement", "kontoauszug", "opening balance", "closing balance", "anfangssaldo",
+                           "endsaldo", "account number", "iban"],
+        "payslip": ["payslip", "pay slip", "lohnabrechnung", "gehaltsabrechnung", "gross pay", "net pay",
+                    "brutto", "netto", "lohnsteuer"],
         "contract": ["agreement", "hereby agrees", "terms and conditions", "signed by"],
         "nda": ["non-disclosure", "confidential", "shall not disclose"],
         "report": ["executive summary", "findings", "methodology", "conclusion"],
-        "receipt": ["receipt", "paid", "transaction", "thank you for your purchase"],
+        "receipt": ["receipt", "paid", "transaction", "thank you for your purchase", "kassenbon",
+                    "vielen dank für ihren einkauf", "bon-nr"],
         "lab_result": ["specimen", "result", "reference range", "normal", "abnormal"],
     }
     for doc_type, keywords in signals.items():

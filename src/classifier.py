@@ -12,6 +12,8 @@ Requirements:
 
 import json
 
+from pydantic import BaseModel, Field
+
 import src.memory as _memory
 from src.memory import MEMORY_FILE, lookup
 from src.logger import get_logger
@@ -54,6 +56,16 @@ CATEGORIES = {
 }
 
 VALID_CATEGORIES = list(CATEGORIES.keys()) + ["Unknown"]
+
+
+class ClassificationOutput(BaseModel):
+    """Validated JSON shape returned by the LLM classification chain."""
+
+    category: str
+    subcategory: str = ""
+    confidence: float = Field(default=0.8, ge=0.0, le=1.0)
+    reasoning: str = ""
+    suggested_filename: str = ""
 
 
 def _rule_based_classify(file_obs: dict) -> dict:
@@ -125,40 +137,33 @@ Respond ONLY with valid JSON:
 }}"""
 
 
-def _build_prompt(file_obs: dict) -> str:
-    """Build a backward-compatible prompt string from a file observation."""
-    size_kb = round(file_obs.get("size_bytes", 0) / 1024, 1)
-    categories = ", ".join(VALID_CATEGORIES)
-
-    return PROMPT_TEMPLATE.format(
-        name=file_obs["name"],
-        extension=file_obs["extension"],
-        size_kb=size_kb,
-        content=file_obs.get("content", ""),
-        entities=json.dumps(file_obs.get("entities", {}), indent=2),
-        categories=categories,
-    )
-
-
 def _escape_prompt_template(template: str) -> str:
-    """Escape JSON braces while restoring LangChain input variables."""
+    """Escape JSON braces for PromptTemplate while restoring input variables."""
     escaped = template.replace("{", "{{").replace("}", "}}")
-    for variable in ("categories", "name", "extension", "size_kb", "content", "entities"):
+    for variable in (
+        "categories", "name", "extension", "size_kb", "content", "entities",
+        "format_instructions",
+    ):
         escaped = escaped.replace("{{" + variable + "}}", "{" + variable + "}")
     return escaped
 
 
 def _call_llm(file_obs: dict) -> dict | None:
-    """Call local Ollama through a LangChain prompt and JSON-output chain."""
+    """Call local Ollama through a LangChain prompt and Pydantic output chain."""
     try:
-        from langchain_core.output_parsers import JsonOutputParser
+        from langchain_core.output_parsers import PydanticOutputParser
         from langchain_core.prompts import PromptTemplate
         from langchain_ollama import ChatOllama
 
+        parser = PydanticOutputParser(pydantic_object=ClassificationOutput)
         size_kb = round(file_obs.get("size_bytes", 0) / 1024, 1)
+
         prompt = PromptTemplate(
-            template=_escape_prompt_template(PROMPT_TEMPLATE),
-            input_variables=["categories", "name", "extension", "size_kb", "content", "entities"],
+            template=_escape_prompt_template(PROMPT_TEMPLATE + "\n\n{format_instructions}"),
+            input_variables=[
+                "categories", "name", "extension", "size_kb", "content", "entities",
+                "format_instructions",
+            ],
         )
         llm = ChatOllama(
             model=OLLAMA_MODEL,
@@ -167,19 +172,24 @@ def _call_llm(file_obs: dict) -> dict | None:
             format="json",
             client_kwargs={"timeout": 30},
         )
-        chain = prompt | llm | JsonOutputParser()
+        chain = prompt | llm | parser
 
-        parsed = chain.invoke({
+        parsed_output = chain.invoke({
             "name": file_obs["name"],
             "extension": file_obs["extension"],
             "size_kb": size_kb,
             "content": file_obs.get("content", ""),
             "entities": json.dumps(file_obs.get("entities", {}), indent=2),
             "categories": ", ".join(VALID_CATEGORIES),
+            "format_instructions": parser.get_format_instructions(),
         })
+        parsed = parsed_output.model_dump()
 
         if parsed.get("category") not in VALID_CATEGORIES:
-            log.warning("LLM returned invalid category '%s' for %s - correcting to Unknown", parsed.get("category"), file_obs["name"])
+            log.warning(
+                "LLM returned invalid category '%s' for %s - correcting to Unknown",
+                parsed.get("category"), file_obs["name"],
+            )
             parsed["category"] = "Unknown"
 
         log.debug("LLM: %s -> %s (%.2f)", file_obs["name"], parsed["category"], parsed.get("confidence", 0))

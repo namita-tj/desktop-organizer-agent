@@ -8,7 +8,7 @@ from src.extractor import extract_text
 from src.table_rag import (
     DEFAULT_DB,
     TableRagError,
-    ask_pdf,
+    ask_tables,
     index_pdfs,
     print_table_rag_result,
     write_table_rag_audit,
@@ -154,9 +154,9 @@ def run_agent(
         print("  💡 Run 'python main.py --stats' to see what the agent has learned.\n")
 
 
-def run_table_rag_index(paths: list[str], db: str) -> int:
+def run_table_rag_index(paths: list[str], db: str, embed_model: str | None = None) -> int:
     try:
-        result = index_pdfs(paths, db=db)
+        result = index_pdfs(paths, db=db, embed_model=embed_model)
         print(result["output"])
         write_table_rag_audit({"action": "index", **result})
         return 0
@@ -166,16 +166,43 @@ def run_table_rag_index(paths: list[str], db: str) -> int:
         return 1
 
 
-def run_table_rag_ask(pdf: str, question: str, db: str) -> int:
+def run_table_rag_ask(
+    pdf: str | None,
+    question: str,
+    db: str,
+    retriever: str = "bm25",
+    reader: str | None = None,
+    rerank: str | None = None,
+    k: int = 30,
+) -> int:
     try:
-        result = ask_pdf(question, pdf, db=db)
+        result = ask_tables(
+            question,
+            pdf=pdf,
+            db=db,
+            retriever=retriever,
+            reader=reader,
+            rerank=rerank,
+            k=k,
+        )
         print_table_rag_result(result)
         write_table_rag_audit({"action": "ask", **result})
         return 0
     except TableRagError as exc:
         print(f"  [table-rag] Error: {exc}")
-        write_table_rag_audit({"action": "ask", "status": "error", "error": str(exc), "document": pdf,
-                               "question": question, "db": db})
+        write_table_rag_audit({
+            "action": "ask",
+            "status": "error",
+            "error": str(exc),
+            "document": pdf,
+            "scope": "document" if pdf else "corpus",
+            "question": question,
+            "db": db,
+            "retriever": retriever,
+            "reader": reader,
+            "rerank": rerank,
+            "k": k,
+        })
         return 1
 
 
@@ -198,17 +225,61 @@ if __name__ == "__main__":
                         help="Index PDF file(s) or folder with table-rag")
     parser.add_argument("--table-rag-ask", nargs=2, metavar=("PDF", "QUESTION"),
                         help="Ask one PDF a table-grounded question with table-rag")
+    parser.add_argument("--table-rag-ask-corpus", metavar="QUESTION",
+                        help="Ask a table-grounded question across the whole index")
     parser.add_argument("--table-rag-db", default=str(DEFAULT_DB),
                         help="table-rag SQLite index (default: table-rag-index.db)")
+    parser.add_argument("--table-rag-embed-model",
+                        help="Add embeddings while indexing, e.g. BAAI/bge-small-en-v1.5")
+    parser.add_argument("--table-rag-retriever", choices=("bm25", "dense", "hybrid"), default="bm25",
+                        help="Retrieval strategy for Table-RAG questions (default: bm25)")
+    parser.add_argument("--table-rag-reader",
+                        help="Optional Hugging Face reader model for flexible answers")
+    parser.add_argument("--table-rag-rerank",
+                        help="Optional cross-encoder model to rerank retrieved evidence")
+    parser.add_argument("--table-rag-k", type=int, default=30,
+                        help="Number of Table-RAG candidates to retrieve (default: 30)")
 
     args = parser.parse_args()
 
+    table_rag_actions = [args.table_rag_index, args.table_rag_ask, args.table_rag_ask_corpus]
+    if sum(action is not None for action in table_rag_actions) > 1:
+        parser.error("choose only one Table-RAG action")
+    if not any(action is not None for action in table_rag_actions) and (
+        args.table_rag_embed_model
+        or args.table_rag_reader
+        or args.table_rag_rerank
+        or args.table_rag_retriever != "bm25"
+        or args.table_rag_k != 30
+    ):
+        parser.error("Table-RAG options require a Table-RAG index or ask command")
+    if args.table_rag_index is not None and (
+        args.table_rag_reader
+        or args.table_rag_rerank
+        or args.table_rag_retriever != "bm25"
+        or args.table_rag_k != 30
+    ):
+        parser.error("retrieval and reader options require a Table-RAG ask command")
+    if (args.table_rag_ask or args.table_rag_ask_corpus is not None) and args.table_rag_embed_model:
+        parser.error("--table-rag-embed-model requires --table-rag-index")
+
     if args.table_rag_index:
-        raise SystemExit(run_table_rag_index(args.table_rag_index, args.table_rag_db))
+        raise SystemExit(run_table_rag_index(
+            args.table_rag_index, args.table_rag_db, embed_model=args.table_rag_embed_model
+        ))
 
     if args.table_rag_ask:
         pdf, question = args.table_rag_ask
-        raise SystemExit(run_table_rag_ask(pdf, question, args.table_rag_db))
+        raise SystemExit(run_table_rag_ask(
+            pdf, question, args.table_rag_db, args.table_rag_retriever,
+            args.table_rag_reader, args.table_rag_rerank, args.table_rag_k,
+        ))
+
+    if args.table_rag_ask_corpus is not None:
+        raise SystemExit(run_table_rag_ask(
+            None, args.table_rag_ask_corpus, args.table_rag_db, args.table_rag_retriever,
+            args.table_rag_reader, args.table_rag_rerank, args.table_rag_k,
+        ))
 
     if args.stats:
         show_stats()

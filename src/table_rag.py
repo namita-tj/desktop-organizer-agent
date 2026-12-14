@@ -36,12 +36,14 @@ def _run(command: list[str], timeout: int = 300) -> subprocess.CompletedProcess:
 
 
 def index_pdfs(paths: list[Path | str], db: Path | str = DEFAULT_DB,
-               command: str = DEFAULT_COMMAND) -> dict:
+               command: str = DEFAULT_COMMAND, embed_model: str | None = None) -> dict:
     """Index one or more PDFs/folders through table-rag."""
     db_path = Path(db)
     db_path.parent.mkdir(parents=True, exist_ok=True)
 
     cli = [command, "index", *[str(Path(path)) for path in paths], "--db", str(db_path)]
+    if embed_model:
+        cli.extend(["--embed-model", embed_model])
     result = _run(cli)
     if result.returncode != 0:
         detail = result.stderr.strip() or result.stdout.strip() or f"exit code {result.returncode}"
@@ -51,18 +53,34 @@ def index_pdfs(paths: list[Path | str], db: Path | str = DEFAULT_DB,
         "status": "indexed",
         "db": str(db_path),
         "paths": [str(Path(path)) for path in paths],
+        "embed_model": embed_model,
         "output": result.stdout.strip(),
     }
 
 
-def ask_pdf(question: str, pdf: Path | str, db: Path | str = DEFAULT_DB,
-            command: str = DEFAULT_COMMAND) -> dict:
-    """Ask one document a table-grounded question and return parsed JSON provenance."""
-    pdf_path = Path(pdf)
-    if not pdf_path.is_file():
-        raise TableRagError(f"PDF not found: {pdf_path}")
-    if pdf_path.suffix.lower() != ".pdf":
-        raise TableRagError(f"table-rag only accepts PDF files: {pdf_path}")
+def ask_tables(
+    question: str,
+    pdf: Path | str | None = None,
+    db: Path | str = DEFAULT_DB,
+    command: str = DEFAULT_COMMAND,
+    retriever: str = "bm25",
+    reader: str | None = None,
+    rerank: str | None = None,
+    k: int = 30,
+) -> dict:
+    """Ask a document- or corpus-scoped table question with source provenance."""
+    if not question.strip():
+        raise TableRagError("table-rag question must not be empty")
+    pdf_path = Path(pdf) if pdf is not None else None
+    if pdf_path is not None:
+        if not pdf_path.is_file():
+            raise TableRagError(f"PDF not found: {pdf_path}")
+        if pdf_path.suffix.lower() != ".pdf":
+            raise TableRagError(f"table-rag only accepts PDF files: {pdf_path}")
+    if retriever not in {"bm25", "dense", "hybrid"}:
+        raise TableRagError(f"unsupported table-rag retriever: {retriever}")
+    if k < 1:
+        raise TableRagError("table-rag result count must be at least 1")
 
     db_path = Path(db)
     cli = [
@@ -71,10 +89,18 @@ def ask_pdf(question: str, pdf: Path | str, db: Path | str = DEFAULT_DB,
         question,
         "--db",
         str(db_path),
-        "--doc",
-        pdf_path.stem,
+        "--retriever",
+        retriever,
+        "--k",
+        str(k),
         "--json",
     ]
+    if pdf_path is not None:
+        cli.extend(["--doc", pdf_path.stem])
+    if reader:
+        cli.extend(["--reader", reader])
+    if rerank:
+        cli.extend(["--rerank", rerank])
     result = _run(cli)
     if result.returncode != 0:
         detail = result.stderr.strip() or result.stdout.strip() or f"exit code {result.returncode}"
@@ -94,9 +120,20 @@ def ask_pdf(question: str, pdf: Path | str, db: Path | str = DEFAULT_DB,
         "how": parsed.get("how", "unknown"),
         "source": parsed.get("source", []),
         "explanation": parsed.get("explanation"),
-        "document": str(pdf_path),
+        "document": str(pdf_path) if pdf_path is not None else None,
+        "scope": "document" if pdf_path is not None else "corpus",
         "db": str(db_path),
+        "retriever": retriever,
+        "reader": reader,
+        "rerank": rerank,
+        "k": k,
     }
+
+
+def ask_pdf(question: str, pdf: Path | str, db: Path | str = DEFAULT_DB,
+            command: str = DEFAULT_COMMAND) -> dict:
+    """Ask one document a table-grounded question and return parsed JSON provenance."""
+    return ask_tables(question, pdf=pdf, db=db, command=command)
 
 
 def write_table_rag_audit(entry: dict, log_path: Optional[Path | str] = None) -> None:

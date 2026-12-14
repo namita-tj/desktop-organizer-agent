@@ -7,7 +7,7 @@ from pathlib import Path
 from datetime import datetime
 from src.logger import get_logger
 
-log = get_logger(__name__)n
+log = get_logger(__name__)
 MEMORY_FILE = Path(__file__).parent / "memory.json"
 
 DEFAULT_CATEGORIES = [

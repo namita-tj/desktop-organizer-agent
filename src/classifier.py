@@ -14,7 +14,7 @@ from src.logger import get_logger
 from src.extractor import extract_text
 from src.entities import extract_entities
 
-log = get_logger(__name__)n
+log = get_logger(__name__)
 CATEGORIES = {
     "Documents": {"extensions": [".pdf", ".docx", ".txt", ".pptx", ".xlsx"], "keywords": ["resume", "invoice", "notes", "report", "assignment"]},
     "Images": {"extensions": [".jpg", ".jpeg", ".png", ".svg", ".webp", ".gif"], "keywords": ["img", "image", "photo", "screenshot"]},

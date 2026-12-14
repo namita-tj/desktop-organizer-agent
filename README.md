@@ -181,7 +181,13 @@ python main.py --move --feedback
 | `--undo` | Move the files from the last run back to where they were |
 | `--table-rag-index PATH [PATH ...]` | Index PDF files or folders in the table-rag SQLite database |
 | `--table-rag-ask PDF "QUESTION"` | Ask a selected PDF a table-grounded question |
+| `--table-rag-ask-corpus "QUESTION"` | Ask across all documents in the index |
 | `--table-rag-db PATH` | Choose the SQLite index (default: `table-rag-index.db`) |
+| `--table-rag-embed-model MODEL` | Add embeddings while indexing (optional Table-RAG extras required) |
+| `--table-rag-retriever {bm25,dense,hybrid}` | Choose retrieval strategy for a question |
+| `--table-rag-reader MODEL` | Use an optional Hugging Face reader model |
+| `--table-rag-rerank MODEL` | Rerank retrieved evidence with an optional cross-encoder |
+| `--table-rag-k N` | Set the number of retrieved candidates (default: `30`) |
 
 ### Table-RAG examples
 
@@ -189,9 +195,14 @@ python main.py --move --feedback
 python main.py --table-rag-index ./reports
 python main.py --table-rag-index report.pdf --table-rag-db work.db
 python main.py --table-rag-ask report.pdf "What is the maximum pressure?" --table-rag-db work.db
+python main.py --table-rag-ask-corpus "Which report has the highest pressure?" --table-rag-db work.db
+python main.py --table-rag-index ./reports --table-rag-db work.db --table-rag-embed-model BAAI/bge-small-en-v1.5
+python main.py --table-rag-ask-corpus "Compare the maximum pressure across reports" --table-rag-db work.db \
+  --table-rag-retriever hybrid --table-rag-reader Qwen/Qwen2.5-3B-Instruct
 ```
 
 Table-RAG is opt-in and does not change normal classification or file moves. It works best with digital PDFs containing ruled tables. Scanned pages and image-only tables are outside the MVP's current support.
+Corpus queries search the whole selected index; document-scoped queries still require the indexed PDF path. BM25 is the default and does not require embeddings. Dense/hybrid retrieval requires indexing with an embedding model, and embedding, reader, and reranker models may require Table-RAG's optional extras.
 
 ---
 

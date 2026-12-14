@@ -1,4 +1,6 @@
-from extractors.invoice import extract_invoice_fields
+from pydantic import ValidationError
+
+from extractors.invoice import InvoiceOutput, extract_invoice_fields
 
 
 # ─────────────────────────────────────────────────────────────
@@ -52,7 +54,6 @@ def test_invoice_ocr_noise():
 
     result = extract_invoice_fields(text)
 
-    # relaxed expectations due to OCR noise
     assert result["invoice_id"] is not None
     assert result["total_amount"] is not None
 
@@ -143,3 +144,21 @@ def test_invoice_malformed_numbers():
 
     assert result["total_amount"] is None
     assert result["vat_rate"] is None
+
+
+# ─────────────────────────────────────────────────────────────
+# 10. Pydantic output shape and numeric bounds
+# ─────────────────────────────────────────────────────────────
+def test_invoice_pydantic_rejects_bad_values():
+    try:
+        InvoiceOutput(total_amount=-1, vat_rate=1.5)
+        assert False, "Invalid invoice values should be rejected"
+    except ValidationError:
+        pass
+
+
+def test_invoice_result_always_has_schema_shape():
+    result = extract_invoice_fields("irrelevant text")
+    assert set(result) == {
+        "vendor", "invoice_id", "total_amount", "vat_rate", "due_date", "currency"
+    }

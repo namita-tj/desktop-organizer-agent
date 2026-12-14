@@ -12,7 +12,6 @@ def isolate_memory(tmp_path, monkeypatch):
     """Fresh memory file for every test - prevents cross-test contamination."""
     fake_memory = tmp_path / "memory.json"
     monkeypatch.setattr("src.memory.MEMORY_FILE", fake_memory)
-    monkeypatch.setattr("src.classifier.MEMORY_FILE", fake_memory)
 
 
 PDF_FILE = {"name": "resume.pdf", "extension": ".pdf", "size_bytes": 204800}

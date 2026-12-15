@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field
 from extractors import engine
 from extractors.engine import AskFn, parse_money, parse_percent  # noqa: F401  (re-exported)
 
-INVOICE_FIELDS = ("vendor", "invoice_id", "total_amount", "vat_rate", "due_date", "currency")
+INVOICE_FIELDS = ("vendor", "invoice_id", "total_amount", "vat_rate", "due_date", "currency", "iban")
 CONFIDENCE = engine.CONFIDENCE
 REVIEW_CONFIDENCE = engine.REVIEW_CONFIDENCE
 

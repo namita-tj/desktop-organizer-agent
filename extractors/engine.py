@@ -214,15 +214,21 @@ def supported_types() -> list[str]:
 
 # ── reading tables ─────────────────────────────────────────────────────────────
 
+# Label words learned from people's corrections ({doc_type: {normalised label: field}}), set from
+# memory (src/idp_memory.py) at the start of a run. They are used only when no schema rule matches.
+LEARNED_LABELS: dict[str, dict[str, str]] = {}
+
+
 def match_label(schema: DocSchema, label: Any) -> str | None:
-    """Which field a row label is about, using the schema's ordered label rules."""
+    """Which field a row label is about: the schema's ordered label rules, then learned labels."""
     text = norm(label)
     if not text:
         return None
     for rule in schema.label_rules:
         if rule.pattern.search(text):
             return rule.field
-    return None
+    learned = LEARNED_LABELS.get(schema.doc_type, {}).get(re.sub(r"\s+", " ", text))
+    return learned if learned in schema.fields else None
 
 
 def _column(headers: list[str], words: tuple[str, ...], exclude: set[str], rightmost: bool) -> str | None:

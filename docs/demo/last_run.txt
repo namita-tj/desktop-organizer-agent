@@ -38,22 +38,26 @@ Found 5 file(s).
     Category:   Documents
     Confidence: 0.6
     Subcategory: invoice
+    ⚠  SENSITIVE document
     Invoice:    INV-2026-361 from Nordlicht GmbH, total 8036.66 USD
     Line items: 5   Check: ✓ numbers add up   Confidence: 1.0
   ✓ Moved: nordlicht_INV-2026-361.pdf → Documents/
-    🔎 Indexed for table-rag questions (2 table(s), 10 row(s))
+  ⚠  SENSITIVE document flagged — check audit log
+    🔒 Not indexed (sensitive document; use --index-sensitive to include)
 
   Classifying: nordlicht_INV-2026-361_copy.pdf
   [📐 RULES] nordlicht_INV-2026-361_copy.pdf
     Category:   Documents
     Confidence: 0.6
     Subcategory: invoice
+    ⚠  SENSITIVE document
     Invoice:    INV-2026-361 from Nordlicht GmbH, total 8036.66 USD
     Line items: 5   Check: ✓ numbers add up   Confidence: 1.0
     ⚠  NEEDS REVIEW:
        - possible duplicate of nordlicht_INV-2026-361.pdf (identical file)
   ✓ Moved: nordlicht_INV-2026-361_copy.pdf → Documents/
-    🔎 Indexed for table-rag questions (2 table(s), 10 row(s))
+  ⚠  SENSITIVE document flagged — check audit log
+    🔒 Not indexed (sensitive document; use --index-sensitive to include)
 
   Classifying: payslip_march_2026.pdf
   [📐 RULES] payslip_march_2026.pdf
@@ -79,8 +83,8 @@ $ python main.py --review
 
 ── Report: review (3 row(s)) ──────────
   name                             doc_type        path                              reasons                           timestamp          
-  kassenbon_markthalle.pdf         receipt         ~/Desktop/Organis  numbers do not add up: items = t  2026-12-14T23:34:37
-  kontoauszug_maerz.pdf            bank_statement  ~/Desktop/Organis  numbers do not add up: running b  2026-12-14T23:34:38
-  nordlicht_INV-2026-361_copy.pdf  invoice         ~/Desktop/Organis  possible duplicate of nordlicht_  2026-12-14T23:34:38
+  kassenbon_markthalle.pdf         receipt         ~/Desktop/Organis  numbers do not add up: items = t  2026-12-15T00:16:20
+  kontoauszug_maerz.pdf            bank_statement  ~/Desktop/Organis  numbers do not add up: running b  2026-12-15T00:16:20
+  nordlicht_INV-2026-361_copy.pdf  invoice         ~/Desktop/Organis  possible duplicate of nordlicht_  2026-12-15T00:16:20
 ─────────────────────────────────────────
 

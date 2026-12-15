@@ -52,7 +52,7 @@ def test_moved_invoice_has_table_fields_check_and_index(env):
     assert entry["invoice_fields"]["vendor"] == "Nordlicht GmbH"
     assert entry["invoice_check"] == {"reconciliation": "ok", "confidence": 1.0, "needs_review": False,
                                       "reviewed_by": None, "review_reasons": [], "line_items": 2,
-                                      "duplicate_of": []}
+                                      "duplicate_of": [], "memory_alerts": [], "agent": None}
     assert env["indexed"] == [(entry["destination"], env["db"])]
 
     record = load_extractions()[0]

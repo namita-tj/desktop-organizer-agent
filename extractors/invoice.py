@@ -71,12 +71,12 @@ def _empty_fields() -> dict:
     return InvoiceOutput().model_dump()
 
 
-_VENDOR_STOP = (r"(?=\n|\s{2,}|\d|\s\||Invoice|Rechnung|Total|VAT|Due|F[äa]llig|Description|Bezeichnung"
+_VENDOR_STOP = (r"(?=\n|\s{2,}|\d|\s\||Invoice|Rechnung|Total|VAT|Due|F[äa]llig|Description|Bezeichnung|IBAN"
                 r"|\bItem\b|\bPos\b|$)")
 
 
 def extract_vendor(text: str) -> Optional[str]:
-    name = r"([A-Za-zÄÖÜäöüß][\w &.,]+?)"
+    name = r"(?!(?:IBAN|BIC|Date|Datum)\b)([A-Za-zÄÖÜäöüß][\w &.,]+?)"  # a header row is not a name
     patterns = [
         r"[Vv]endor[:\-\s]+" + name + _VENDOR_STOP,
         r"[Ss]upplier[:\-\s]+" + name + _VENDOR_STOP,

@@ -2,19 +2,20 @@
 
 # 🧾 Local IDP Agent
 
-A local **intelligent document processing (IDP)** pipeline. Point it at a folder and it works out what each document is, pulls structured data out of its tables, checks that the numbers add up, sends doubtful documents to a human, and files everything into tidy folders with an audit trail you can undo.
+A local **intelligent document processing (IDP)** agent. Point it at a folder and it works out what each document is, pulls structured data out of its tables, checks that the numbers add up, remembers what each vendor normally looks like, sends doubtful documents to a human, and files everything into tidy folders with an audit trail you can undo.
 
-Everything runs on your machine: classification uses a **local LLM (Llama 3.2 via Ollama)** and tables are read by [table-rag](https://github.com/namita-tj/table-rag), so document contents never leave the computer.
+The core is deterministic and fast. **Four agents**, each defined in a Markdown file with a role and enforced permissions, step in where judgment helps: repairing misread documents, drafting schemas for new document types, answering questions across your documents, and preparing follow-ups. Everything runs on your machine: the agents and the classifier use a **local LLM (Llama 3.2 via Ollama)** and tables are read by [table-rag](https://github.com/namita-tj/table-rag), so document contents never leave the computer.
 
 ```bash
 python main.py --path ~/Downloads                 # dry run: classify, extract, check — nothing moves
 python main.py --path ~/Downloads --move --feedback
 python main.py --report documents --export documents.csv
+python main.py --ask "Which invoices are still unpaid?"    # corpus agent
 ```
 
 **Supported document types:** invoices, receipts, bank statements and payslips (English and German), from PDF, DOCX, XLSX and CSV. Each type is a short YAML schema, so adding another one is configuration rather than code.
 
-**Measured, not claimed:** on a 107-document labelled benchmark the pipeline extracts **94.1 %** of fields correctly (**100 %** on ruled-table PDFs, DOCX, XLSX and CSV) against **45.2 %** for the same regex without table structure, catches **93 %** of deliberately injected errors and **every** duplicate with no false alarms, and recognises every document's type with the LLM switched off. [Details below](#-evaluation).
+**Measured, not claimed:** on a 110-document labelled benchmark the pipeline extracts **94.4 %** of fields correctly (**100 %** on ruled-table PDFs, DOCX, XLSX and CSV) against **43.3 %** for the same regex without table structure, catches **every** deliberately injected error, duplicate and changed bank account with **no false alarms**, and recognises every document's type with the LLM switched off. [Details below](#-evaluation).
 
 ![Demo: the agent processing a Downloads folder](docs/images/demo.gif)
 
@@ -24,18 +25,12 @@ python main.py --report documents --export documents.csv
 
 ## 🔁 The pipeline
 
-```mermaid
-flowchart LR
-    A[📂 Folder<br/>PDF · DOCX · XLSX · CSV] --> B[Tables<br/>table-rag]
-    B --> C[Classify<br/>memory · LLM · rules<br/>+ table layout]
-    C --> D[Extract<br/>schema per type]
-    D --> E{Checks<br/>arithmetic · IBAN<br/>duplicates}
-    E -- all good --> G[File<br/>+ audit log]
-    E -- doubt --> F[👤 Human review]
-    F --> G
-    G --> H[(Search index)]
-    G --> I[Reports · export]
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.svg">
+  <img alt="Architecture: a deterministic pipeline (files, tables, classify, extract, checks, file and audit) feeding search and reports; documents in doubt go to the repair agent and then to you; memory of vendor profiles, learned labels and history is written only by verified documents and by you; four Markdown-defined agents run on a local model" src="docs/images/architecture-light.svg">
+</picture>
+
+*Drawn by [`docs/diagrams/architecture.py`](docs/diagrams/architecture.py).*
 
 | IDP stage | What happens |
 |---|---|
@@ -45,7 +40,9 @@ flowchart LR
 | **Extract** | A schema per document type says which row labels and columns mean what. Values come from table rows first, then the text; missing fields can be asked of the document through table-rag. |
 | **Validate** | Arithmetic checks per type, an IBAN checksum, schema validation, and detection of text/table disagreements. |
 | **Catch duplicates** | An identical file seen elsewhere, or the same document re-sent as a different file (same vendor and invoice number, same IBAN and period, ...). A re-run or a file the agent moved is recognised as the same document, not a duplicate. |
-| **Score & route** | Every field records its source and a confidence. Failed checks, open conflicts, rule violations, duplicates or missing required fields mean **needs review**. |
+| **Compare with memory** | Each invoice and receipt is compared with what its vendor's earlier verified documents looked like. A changed IBAN or currency goes to review; a changed VAT rate, number format or an unusual amount is shown as a note. |
+| **Repair (optional)** | With `--agents`, a document whose checks failed or could not run goes to the repair agent first. Its fix counts only if every value is printed in the document and the checks then pass. |
+| **Score & route** | Every field records its source and a confidence. Failed checks, open conflicts, rule violations, duplicates, memory alerts or missing required fields mean **needs review**. |
 | **Human in the loop** | With `--feedback`, documents needing review are shown field by field to accept or correct before filing. `--review` lists what is still waiting. |
 | **File** | Moves documents into category folders, with an audit log and `--undo`. |
 | **Search & report** | Moved PDFs are kept in a table-rag index for table-grounded questions. Reports and CSV/JSON export across everything processed. |
@@ -88,37 +85,101 @@ Fields, label words and columns are pure configuration. Only a new kind of arith
 
 ---
 
+## 🤖 Agents
+
+Each agent is a Markdown file in [`agents/`](agents/): the front matter is its contract (role, trigger, the only tools it may call, what it may write, whether it must ask, a step limit), the body is its instructions. The runtime enforces the contract whatever the model says.
+
+| Agent | Role | Runs when | May write | Asks you |
+|---|---|---|---|---|
+| [**Repair**](agents/repair.md) | Fix a misread document using only values printed in it | `--agents`: checks failed, a required field is missing, or the checks could not run | nothing — the pipeline applies a fix only after verifying it | – |
+| [**Schema**](agents/schema.md) | Draft a schema for a document type the pipeline doesn't know (a delivery note, a utility bill) | `--agents`: tables but no known type | an inactive draft in `extractors/schemas/drafts/` | you activate it with `--approve-schema` |
+| [**Corpus**](agents/corpus.md) | Answer questions across processed documents; match invoices to bank payments | `--ask "…"` | nothing (read-only) | – |
+| [**Action**](agents/action.md) | Due-date reminders (`.ics`) and email drafts to vendors | `--actions` | the outbox; nothing is sent | before every file |
+
+```markdown
+---
+name: repair
+role: Fix a document whose checks failed, using only values that are printed in it
+trigger: a document's numbers do not add up, a required field is missing, or its checks could not run
+tools: [show_problem, list_tables, show_table, search_text, try_values, propose_fix]
+writes: none
+requires_approval: false
+max_steps: 8
+---
+You are the repair agent of a document-processing pipeline. …
+```
+
+**Guarantees, enforced in code** ([`src/agents/runtime.py`](src/agents/runtime.py)):
+
+- An agent can call only the tools in its file; a tool that writes more than the file allows makes the agent fail to load.
+- A repair is accepted only when every proposed value is **printed in the document** and the document's **checks pass**. A model cannot invent a total that happens to add up, and it cannot "fix" an invoice whose printed total is genuinely wrong — that stays in review, with the agent's explanation.
+- Writes that leave the agent (reminders, emails) are confirmed by you one by one; emails are drafts only.
+- **No tool writes to memory**, and nothing a document *says* is remembered.
+- Each run stops after `max_steps` and is logged to `logs/agents.jsonl`.
+- Without Ollama the agents are skipped and the pipeline works exactly as before.
+
+It is deliberately **one pipeline with four specialised agents, not a multi-agent conversation**: agents are split by permission and scope (one document / all documents / the outside world), and the checks — not another agent — verify their work.
+
+`python -m benchmark.run` measures the pipeline with agents off. The tests drive every agent with a scripted model (including a model that tries to cheat); the before/after effect of the repair agent with a real local model is the next number to publish (see limitations).
+
+## 🧠 Memory
+
+Two kinds of memory, both local, structured, inspectable (`--memory`) and deletable (`--forget VENDOR`, `--forget-label LABEL`):
+
+| Memory | What it remembers | What it does with it |
+|---|---|---|
+| **Vendor profiles** | per vendor: IBAN, currency, VAT rate, invoice-number format, usual amounts, last documents | A **changed IBAN** or currency sends the invoice to review — new bank details on an otherwise normal invoice is the classic invoice-fraud pattern. A changed VAT rate or number format, or an amount over 3× the vendor's usual maximum, is shown as a note. |
+| **Learned label words** | a label printed next to a value you corrected, e.g. "Zahlbetrag" → total | After **two** confirmations it is used like a schema rule, so the next document from that vendor is read correctly. |
+
+Plus the category corrections from `--feedback` and the document history used for duplicates and payment matching.
+
+Rules: memory learns only from a **verified** document (checks passed, nothing to review) or from **you** (accepting or correcting in review); a fix by the repair agent waits for you. The same file seen twice counts once. Memory *suggests*, checks *decide*: an alert sends a document to review, it never changes a value the document shows. Bank statements and payslips are not profiled.
+
+```
+$ python main.py --memory
+
+── Memory ───────────────────────────────
+  2 vendor profile(s)
+    Acme Tools AG [invoice]: 3 document(s); iban=DE72…2157 (×3), currency=EUR (×3), vat_rate=0.19 (×2); amounts 5,161.17–11,540.95
+    Nordlicht GmbH [invoice]: 2 document(s); iban=DE85…2345 (×2), currency=USD (×2), vat_rate=0.07 (×2); amounts 2,505.27–2,628.60
+  0 learned label(s)
+─────────────────────────────────────────
+```
+
+*Real output after processing five generated invoices. IBANs are masked in the summary.*
+
 ## 📊 Evaluation
 
 `python -m benchmark.run` generates a labelled corpus, runs the real pipeline on it with the LLM off, and scores every field. CI runs it on every push, posts the table to the run summary, and fails if accuracy drops below the gates.
 
-The corpus varies language (EN/DE), number format, layout (key/value tables, header-style tables, metadata only in running text, totals inside or outside the item table, renamed and extra columns) and file format. A quarter of the documents carry a planted error: a wrong total, a wrong line amount, a broken running balance, a wrong net pay, a bad IBAN or a missing invoice number. Some invoices are added twice (an identical copy, or re-sent as a newly generated PDF) and one bank statement is "downloaded" twice; genuine documents never share a duplicate key by chance, so every duplicate flag on them counts as a false alarm.
+The corpus varies language (EN/DE), number format, layout (key/value tables, header-style tables, metadata only in running text, totals inside or outside the item table, renamed and extra columns) and file format. A quarter of the documents carry a planted error: a wrong total, a wrong line amount, a broken running balance, a wrong net pay, a bad IBAN or a missing invoice number. Some invoices are added twice (an identical copy, or re-sent as a newly generated PDF) and one bank statement is "downloaded" twice; genuine documents never share a duplicate key by chance, so every duplicate flag on them counts as a false alarm. Each vendor has one bank account and currency, and a few later invoices from known vendors ask for payment into a **new IBAN**: vendor memory must catch those, without alerting on anything else.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/benchmark-dark.svg">
   <img alt="Field accuracy by document type: the table-grounded pipeline reaches 91 to 96 percent, the same regex without tables 25 to 56 percent" src="docs/images/benchmark-light.svg">
 </picture>
 
-**Latest run** (107 documents, seed 7, LLM off; full report in [`benchmark/results/latest.md`](benchmark/results/latest.md), chart from `python -m benchmark.chart`):
+**Latest run** (110 documents, seed 7, LLM and agents off; full report in [`benchmark/results/latest.md`](benchmark/results/latest.md), chart from `python -m benchmark.chart`):
 
 | Metric | Result |
 |---|---|
 | Document type recognised | 100.0 % |
-| Field accuracy — pipeline | **94.1 %** |
-| Field accuracy — same regex, full text, no tables | 45.2 % |
+| Field accuracy — pipeline | **94.4 %** |
+| Field accuracy — same regex, full text, no tables | 43.3 % |
 | Field precision (no invented values) | 100.0 % |
-| Clean documents arithmetically verified | 92.2 % |
-| Injected errors caught | 93.3 % |
+| Clean documents arithmetically verified | 87.8 % (every one outside borderless PDFs) |
+| Injected errors caught | **100 %** |
 | Duplicates caught / false duplicate flags | **100 % / 0** |
-| Review precision / recall | 96.5 % / 93.3 % |
+| Changed bank details caught / false memory alerts | **100 % / 0** |
+| Review precision / recall | 97.3 % / 100 % |
 
 | File format | Docs | Field accuracy | Errors caught |
 |---|---|---|---|
-| PDF with ruled tables | 86 | 100.0 % | 100.0 % |
+| PDF with ruled tables | 89 | 100.0 % | 100.0 % |
 | DOCX / XLSX / CSV | 9 | 100.0 % | 100.0 % |
-| PDF with borderless tables | 12 | 47.7 % | 50.0 % |
+| PDF with borderless tables | 12 | 48.9 % | 100.0 % |
 
-All remaining failures are borderless PDFs, which table-rag does not read as tables (see limitations). On three different seeds the ruled-table results stay between 99.6 % and 100 %, and duplicates are caught with no false alarms on all three.
+All remaining field misses are borderless PDFs, which table-rag does not read as tables (see limitations); those documents also cannot be verified, which is exactly what the repair agent's "verify" goal is for. On three different seeds the ruled-table results stay between 99.6 % and 100 %, and duplicates and changed IBANs are caught with no false alarms on all three.
 
 **Read these numbers honestly.** The synthetic documents come from the same project that extracts them, so they measure the pipeline's logic, not its robustness to real-world layouts; treat them as an upper bound.
 
@@ -199,10 +260,15 @@ Default categories: Documents, Images, Code, Archives, Installers, Videos, Audio
 | `src/actor.py` | Files documents, handles collisions, writes the audit log, supports undo |
 | `src/table_rag.py` | table-rag adapter: in-process indexing after moves, CLI for questions |
 | `src/duplicates.py` | Exact-copy (SHA-256) and business-duplicate detection against everything processed before |
+| `src/idp_memory.py` | Vendor profiles with change alerts, and label words learned from corrections |
+| `src/matching.py` | Invoice ↔ bank-statement payment matching (paid / possible / unpaid) |
+| `agents/*.md` | The four agents: role, trigger, tools, permissions, instructions |
+| `src/agents/` | Agent runtime (loads the Markdown, enforces tools and permissions, logs runs), tools, pipeline hooks |
 | `src/idp_store.py` | JSON Lines records for extractions and the review queue |
 | `src/reports.py` | Document, invoice, spend-by-vendor, VAT and review reports with CSV/JSON export |
 | `benchmark/` | Labelled corpus generator, evaluation runner, label drafting for real documents, chart, latest results |
 | `docs/demo/make_demo.py` | Records the README demo GIF from a real run in a sandbox |
+| `docs/diagrams/architecture.py` | Draws the architecture diagram (light and dark) |
 
 ---
 
@@ -244,7 +310,14 @@ python main.py --path ~/Downloads --move --feedback
 | `--feedback` | Confirm or correct each classification, and review documents that need it |
 | `--threshold 0.7` | Only act on classifications at or above this confidence (default `0.6`) |
 | `--review` | List documents waiting for human review |
-| `--report NAME` | `documents`, `invoices`, `spend-by-vendor`, `vat-summary` or `review` |
+| `--report NAME` | `documents`, `invoices`, `spend-by-vendor`, `vat-summary`, `review` or `payments` |
+| `--agents` | Let the repair and schema agents work on documents that need them (needs Ollama) |
+| `--agent-model NAME` | Ollama model for the agents (default `llama3.2`, or `$IDP_AGENT_MODEL`) |
+| `--ask "QUESTION"` | Ask the corpus agent about your processed documents |
+| `--actions` | Let the action agent prepare reminders and email drafts, asking before each (`--yes` to approve all, `--outbox DIR`) |
+| `--approve-schema TYPE` | Activate a schema the schema agent drafted |
+| `--memory` | Show vendor profiles and learned labels |
+| `--forget VENDOR` / `--forget-label LABEL` | Delete them from memory |
 | `--export FILE` | With `--report`: write the rows to `.csv` or `.json` |
 | `--undo` | Move the files from the last run back, and update the index |
 | `--audit` | Show recent audit log entries (`--audit-lines N` for more) |
@@ -310,6 +383,9 @@ Invoices carry `invoice_fields` and `invoice_check` instead. The full records (l
 | Schemas as configuration | A new document type should be a YAML file, not a new module |
 | Confidence from evidence type | A table row is trusted more than a table-rag answer, which is trusted more than a regex; humans override everything |
 | Review instead of guessing | A doubtful document goes to a person with the reasons, rather than into the books |
+| Agents at the edges, defined in Markdown | Known documents stay fast and reproducible; agents handle the long tail. A role you can read and permissions the code enforces beat a prompt hidden in code |
+| Verified fixes only | An agent's value must be printed in the document and make the checks pass — the arithmetic, not another model, is the judge |
+| Memory written by evidence, not by agents | A document can contain instructions; only verified documents and people may teach the memory, so a PDF cannot talk its way in |
 | Local LLM, memory first, rule fallback | Private, cheap, and still working when Ollama is off |
 | Dry run by default, confidence threshold, undo | A wrong move is worse than no move |
 | A benchmark in CI | Accuracy claims should be reproducible and regressions should fail the build |
@@ -319,10 +395,11 @@ Invoices carry `invoice_fields` and `invoice_check` instead. The full records (l
 ## 🧪 Testing
 
 ```bash
-pytest tests/ -v              # 264 tests
+pytest tests/ -v              # 315 tests
 python -m benchmark.run       # extraction benchmark (writes benchmark/results/)
 python -m benchmark.chart     # redraws the README chart from the latest results
 python docs/demo/make_demo.py # re-records the demo GIF (needs ffmpeg and Noto Color Emoji)
+python docs/diagrams/architecture.py  # redraws the architecture diagram
 python tests/eval.py          # small classification check on 42 filenames
 ```
 
@@ -335,7 +412,8 @@ Unit tests use a fake `tablerag` module, so they need neither Ollama nor table-r
 - **Borderless tables:** table-rag reads ruled tables. Tables without lines, scans and photos fall back to text and score about 48 % on fields. Receipt photos (JPG/PNG) are not read yet.
 - **Single-row tables:** table-rag versions before pipeline version 2 drop a table with only one row (it is read as a header). The agent recovers such values from the PDF's raw text layer; newer table-rag keeps them as data.
 - **Synthetic evaluation:** the benchmark is generated by this project. Real, anonymised documents are needed for an honest accuracy figure.
-- **Not learned yet:** corrected field values are saved, but the label words a reviewer confirms are not yet learned for the next document.
+- **Agents not yet measured with a real model:** every agent rule is tested with a scripted model, but the repair agent's before/after effect with a real local model (`python main.py --agents` on the benchmark corpus) is not published yet. Small local models can be unreliable at tool calling; the verification rules keep that from causing wrong values, but it limits how much they fix.
+- **Trust on first use:** a vendor profile starts from the first *verified* invoice. If that very first invoice already carried fraudulent bank details, the memory learns them; review the first invoice from a new vendor.
 - **Duplicates by content only:** a duplicate is caught when its key fields match; a re-sent invoice with a *corrected* total and a new invoice number is a different document to the agent.
 - **Not covered:** contracts and other prose documents (they need text or LLM extraction, not tables), multi-document PDFs, a watch folder, and export to accounting/ERP systems.
 - table-rag identifies a document by its file name, so two different PDFs with the same name share one index entry.

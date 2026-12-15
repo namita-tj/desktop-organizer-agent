@@ -6,3 +6,4 @@ __pycache__/
 table-rag-index.db
 logs/
 bench-results/
+idp_memory.json

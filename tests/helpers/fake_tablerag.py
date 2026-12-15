@@ -52,12 +52,12 @@ class IngestResult:
     error: str | None = None
 
 
-def invoice_ingest(doc_id: str = "invoice", total: str = "1,428.00") -> IngestResult:
-    meta = StoredTable(f"{doc_id}:t1", doc_id, "", "", ["Invoice No", "INV-2026-001"], [
-        StoredRow(f"{doc_id}:t1:r1", f"{doc_id}:t1", {"Invoice No": "Due Date", "INV-2026-001": "31/01/2027"}, 1,
-                  "Due Date"),
-        StoredRow(f"{doc_id}:t1:r2", f"{doc_id}:t1", {"Invoice No": "Vendor", "INV-2026-001": "Nordlicht GmbH"}, 1,
-                  "Vendor"),
+def invoice_ingest(doc_id: str = "invoice", total: str = "1,428.00", iban: str | None = None,
+                   invoice_no: str = "INV-2026-001") -> IngestResult:
+    rows = [("Due Date", "31/01/2027"), ("Vendor", "Nordlicht GmbH")] + ([("IBAN", iban)] if iban else [])
+    meta = StoredTable(f"{doc_id}:t1", doc_id, "", "", ["Invoice No", invoice_no], [
+        StoredRow(f"{doc_id}:t1:r{i}", f"{doc_id}:t1", {"Invoice No": label, invoice_no: value}, 1, label)
+        for i, (label, value) in enumerate(rows, start=1)
     ], [1])
     headers = ["Description", "Qty", "Unit Price", "Amount"]
     data = [

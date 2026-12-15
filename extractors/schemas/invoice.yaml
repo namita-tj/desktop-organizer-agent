@@ -11,9 +11,12 @@ fields:
   currency:     {type: currency}
   net_amount:   {type: money}
   vat_amount:   {type: money, percent_to: vat_rate}   # "VAT 19%" also gives the rate
+  iban:         {type: text, from_headers: true,
+                 text_patterns: ['\bIBAN[:\s]*([A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,4})?)']}
 
 # Order matters: the first rule that matches a row label wins.
 label_rules:
+  - {field: iban,         regex: 'iban'}
   - {field: vat_rate,     regex: '(vat|tax|mwst|ust) ?(rate|satz)'}
   - {field: invoice_id,   regex: 'invoice ?(no|number|nr|#|id)|inv\.? ?no|rechnungs ?(nr|nummer)|rechnung ?(nr|nummer)|bill (no|number)|belegnummer'}
   - {field: due_date,     regex: 'due date|due|payment due|payable by|f[äa]llig(keit|keitsdatum)?|zahlbar bis|zahlungsziel'}
@@ -37,6 +40,7 @@ line_items:
 
 derive: [vat_rate]
 checks: [line_arithmetic, invoice_totals]
+validators: [iban]
 
 # Two invoices with the same values for any of these field sets are flagged as duplicates.
 duplicate_keys:

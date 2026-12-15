@@ -16,7 +16,7 @@ from pathlib import Path
 
 from src.idp_store import load_extractions, pending_reviews
 
-REPORTS = ("documents", "invoices", "spend-by-vendor", "vat-summary", "review")
+REPORTS = ("documents", "invoices", "spend-by-vendor", "vat-summary", "review", "payments")
 
 # The figure that best summarises each document type in the documents report.
 KEY_FIGURE = {"invoice": "total_amount", "receipt": "total_amount", "bank_statement": "closing_balance",
@@ -127,6 +127,10 @@ def build_report(name: str) -> list[dict]:
         return vat_summary()
     if name == "review":
         return review_rows()
+    if name == "payments":
+        from src.matching import match_payments
+
+        return match_payments()
     raise ValueError(f"unknown report: {name}")
 
 

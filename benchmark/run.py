@@ -13,6 +13,7 @@ Metrics
 * **checks**: on clean documents, how often the arithmetic could be verified ("ok")
 * **error detection**: on documents with an injected error, how often review was triggered
 * **duplicates**: copies and re-sent documents caught, and clean documents wrongly flagged
+* **vendor memory**: invoices asking for a new IBAN caught, and alerts raised on genuine documents
 * **review routing**: precision and recall of ``needs_review`` against what a human would want
 * **baseline**: the same fields from text-only regex, to show what the tables add
 
@@ -87,7 +88,7 @@ def _pipeline():
     return main, engine, extract_invoice_fields, classify_file, extract_text
 
 
-def process(path: Path, with_llm: bool, history: list[dict] | None = None) -> dict:
+def process(path: Path, with_llm: bool, history: list[dict] | None = None, memory=None) -> dict:
     main, engine, _, classify_file, _ = _pipeline()
     file_obs = {"name": path.name, "path": str(path), "extension": path.suffix.lower(),
                 "size_bytes": path.stat().st_size}
@@ -103,6 +104,9 @@ def process(path: Path, with_llm: bool, history: list[dict] | None = None) -> di
         main._attach_invoice_fields(file_obs, classification)
         main._attach_document_fields(file_obs, classification)
         main._attach_duplicates(file_obs, classification, history=history if history is not None else [])
+        if memory is not None:
+            main._apply_memory(classification, memory)
+            main._learn(file_obs, classification, memory)  # only verified documents teach it
 
     predicted_type = main.document_type(classification) or "unknown"
     if "invoice_extraction" in classification:
@@ -123,6 +127,7 @@ def process(path: Path, with_llm: bool, history: list[dict] | None = None) -> di
         "review_reasons": record["review_reasons"] if record else [],
         "confidence": record["confidence"] if record else None,
         "duplicate_of": [d["name"] for d in (record or {}).get("duplicates", [])],
+        "memory_alerts": [a for a in (record or {}).get("memory_alerts", []) if a["severity"] == "review"],
         "history_entry": {"name": path.name, "path": str(path), "sha256": classification.get("file_sha256"),
                           "doc_type": record.get("doc_type", "invoice") if record else None,
                           "fields": record["fields"] if record else {}},
@@ -182,6 +187,9 @@ def score(rows: list[dict]) -> dict:
                                     sum(str(r["injected_error"]).startswith("duplicate") for r in rows)),
         "false_duplicate_flags": sum(bool(r["duplicate_of"]) for r in rows
                                      if not str(r["injected_error"]).startswith("duplicate")),
+        "bank_changes_caught": _ratio(sum(bool(r["memory_alerts"]) for r in rows if r["injected_error"] == "changed_iban"),
+                                      sum(r["injected_error"] == "changed_iban" for r in rows)),
+        "false_memory_alerts": sum(bool(r["memory_alerts"]) for r in rows if r["injected_error"] != "changed_iban"),
         "injected_errors_detected": _ratio(sum(r["needs_review"] for r in injected), len(injected)),
         "review_precision": _ratio(tp, tp + fp),
         "review_recall": _ratio(tp, tp + fn),
@@ -191,6 +199,7 @@ def score(rows: list[dict]) -> dict:
 
 def evaluate(corpus: Path, with_llm: bool = False, exclude_formats: tuple[str, ...] = (),
              allow_unverified: bool = False) -> dict:
+    from src.idp_memory import Memory
     from src.tables import clear_cache
     import src.memory as memory
 
@@ -208,13 +217,14 @@ def evaluate(corpus: Path, with_llm: bool = False, exclude_formats: tuple[str, .
     started = time.perf_counter()
     with tempfile.TemporaryDirectory() as tmp:
         original_memory, memory.MEMORY_FILE = memory.MEMORY_FILE, Path(tmp) / "memory.json"  # no learned rules
+        vendor_memory = Memory(Path(tmp) / "idp_memory.json")  # starts empty, learns as documents verify
         try:
             for label in labels:
                 if label["fmt"] in exclude_formats:
                     continue
                 clear_cache()
                 path = corpus / label["file"]
-                result = process(path, with_llm, history)
+                result = process(path, with_llm, history, vendor_memory)
                 history.append(result["history_entry"])
                 truth = label["truth"]
                 rows.append({
@@ -227,6 +237,7 @@ def evaluate(corpus: Path, with_llm: bool = False, exclude_formats: tuple[str, .
                     "confidence": result["confidence"],
                     "line_items_predicted": result["line_items"],
                     "duplicate_of": result["duplicate_of"],
+                    "memory_alerts": result["memory_alerts"],
                     "field_outcomes": compare_fields(truth, result["fields"]),
                     "baseline_outcomes": compare_fields(truth, baseline(path, label["doc_type"])),
                     "predicted": {k: result["fields"].get(k) for k in truth},
@@ -292,6 +303,8 @@ def to_markdown(result: dict) -> str:
         f"| Injected errors caught (sent to review) | {_pct(o['injected_errors_detected'])} |",
         f"| Duplicates caught / false duplicate flags | {_pct(o['duplicates_caught'])} / "
         f"{o['false_duplicate_flags']} |",
+        f"| Changed bank details caught / false memory alerts | {_pct(o['bank_changes_caught'])} / "
+        f"{o['false_memory_alerts']} |",
         f"| Review precision / recall | {_pct(o['review_precision'])} / {_pct(o['review_recall'])} |",
         "",
     ]

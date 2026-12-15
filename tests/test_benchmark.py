@@ -56,6 +56,11 @@ def test_every_duplicate_is_caught_without_false_alarms(result):
     assert result["overall"]["false_duplicate_flags"] == 0
 
 
+def test_vendor_memory_catches_new_bank_details_without_false_alarms(result):
+    assert result["overall"]["bank_changes_caught"] == 1.0
+    assert result["overall"]["false_memory_alerts"] == 0
+
+
 def test_tables_beat_text_only(result):
     overall = result["overall"]
     assert overall["fields"]["accuracy"] - overall["baseline_text_only"]["accuracy"] >= 0.3

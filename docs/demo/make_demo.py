@@ -3,8 +3,8 @@ make_demo.py — Record the README's terminal demo from a real run.
 
 Builds a small Downloads folder (a correct invoice, the same invoice saved twice, a bank
 statement with one misprinted balance, a payslip and a receipt whose total is wrong),
-runs the agent on it for real in a sandbox — its own HOME, logs and memory, so your
-learned corrections and audit log are untouched — and renders the captured output as an
+runs the agent on it for real in a sandbox — its own HOME, logs, category memory and
+vendor memory, so your learned corrections, profiles and audit log are untouched — and renders the captured output as an
 animated terminal GIF. Nothing in the output is typed by hand.
 
 Needs ffmpeg, the DejaVu Sans Mono font and Noto Color Emoji (for the agent's icons).
@@ -44,9 +44,10 @@ COLORS = {"bg": "#0d1117", "bar": "#161b22", "fg": "#c9d1d9", "dim": "#8b949e", 
 RUNNER = """
 import runpy, sys
 from pathlib import Path
-import src.actor, src.memory
+import src.actor, src.memory, src.idp_memory
 src.actor.MOVES_LOG = Path(sys.argv[1]) / "logs" / "moves.log"
 src.memory.MEMORY_FILE = Path(sys.argv[1]) / "memory.json"
+src.idp_memory.MEMORY_PATH = Path(sys.argv[1]) / "idp_memory.json"
 sys.argv = ["main.py"] + sys.argv[2:]
 runpy.run_path("main.py", run_name="__main__")
 """

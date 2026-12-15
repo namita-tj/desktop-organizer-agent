@@ -14,3 +14,13 @@ def _fresh_table_cache():
     clear_cache()
     yield
     clear_cache()
+
+
+@pytest.fixture(autouse=True)
+def _isolated_idp_memory(tmp_path, monkeypatch):
+    """Tests never read or write the real vendor/label memory."""
+    import src.idp_memory
+    from extractors import engine
+
+    monkeypatch.setattr(src.idp_memory, "MEMORY_PATH", tmp_path / "idp_memory.json")
+    monkeypatch.setattr(engine, "LEARNED_LABELS", {})

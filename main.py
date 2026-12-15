@@ -24,6 +24,8 @@ from src.tables import extract_tables, table_rag_available
 from extractors.invoice import InvoiceOutput, extract_invoice_fields
 from extractors.invoice_tables import apply_corrections, build_invoice_record
 from extractors import engine
+from src.agents import pipeline as agents
+from src.idp_memory import Memory, learn_labels_from_corrections
 
 log = get_logger(__name__)
 
@@ -91,6 +93,71 @@ def _attach_duplicates(file_obs: dict, classification: dict, history: list[dict]
         record["review_reasons"].append(f"possible duplicate of {match['name']} ({match['reason']})")
 
 
+def _record_of(classification: dict) -> dict | None:
+    return classification.get("invoice_extraction") or classification.get("document_extraction")
+
+
+def _apply_memory(classification: dict, memory: Memory) -> None:
+    """Compare the document with what is remembered about its vendor; a changed IBAN means review."""
+    record = _record_of(classification)
+    if not record:
+        return
+    alerts = memory.check(record.get("doc_type", "invoice"), record["fields"])
+    if not alerts:
+        return
+    record["memory_alerts"] = alerts
+    for alert in alerts:
+        if alert["severity"] == "review":
+            record["review_reasons"].append(f"vendor memory: {alert['message']}")
+            record["needs_review"] = True
+
+
+def _learn(file_obs: dict, classification: dict, memory: Memory) -> None:
+    """Only a verified document or a person teaches the memory; agent fixes wait for a person."""
+    record = _record_of(classification)
+    if not record:
+        return
+    status = record.get("status") or (record.get("reconciliation") or {}).get("status")
+    human = record.get("reviewed_by") == "human"
+    verified = not record.get("needs_review") and status == "ok" and not (record.get("agent") or {}).get("fixed")
+    if human or verified:
+        if memory.learn_document(record.get("doc_type", "invoice"), record["fields"], file_obs["name"],
+                                 classification.get("file_sha256"), "human" if human else "verified"):
+            memory.save()
+
+
+def _run_agents(file_obs: dict, classification: dict, model=None) -> bool:
+    """Repair a document that failed its checks, or draft a schema for an unknown one.
+
+    Returns False when the local model is unreachable, so the run continues without agents.
+    """
+    if not file_obs.get("path"):
+        return True
+    tables = extract_tables(file_obs["path"])
+    try:
+        if agents.needs_repair(classification.get("invoice_extraction") or classification.get("document_extraction")):
+            agents.repair_document(file_obs, classification, tables, extract_full_text(file_obs), model=model)
+        elif (document_type(classification) is None and tables
+              and classification.get("category") in ("Documents", "Unknown")):
+            classification["schema_draft"] = agents.draft_schema(file_obs, tables, extract_full_text(file_obs),
+                                                                 model=model)
+    except agents.AgentsUnavailable as exc:
+        print(f"    🤖 Agents skipped for this run: the local model is not reachable ({str(exc)[:80]})")
+        return False
+    return True
+
+
+def _print_agent(record: dict) -> None:
+    outcome = record.get("agent")
+    if not outcome:
+        return
+    if outcome.get("fixed"):
+        values = ", ".join(f"{k}={v}" for k, v in outcome.get("values", {}).items())
+        print(f"    🤖 Repair agent fixed it ({values}), verified by the checks: {outcome['explanation']}")
+    elif outcome.get("explanation"):
+        print(f"    🤖 Repair agent: {outcome['explanation']}")
+
+
 def _merge_invoice_fields(regex_fields: dict, record_fields: dict) -> dict:
     """The six public invoice fields, improved by table evidence and still schema-validated."""
     changed = {k: v for k, v in record_fields.items() if v is not None and regex_fields.get(k) != v}
@@ -117,8 +184,11 @@ def _attach_invoice_fields(file_obs: dict, classification: dict, ask_fn=None) ->
     regex_fields = extract_invoice_fields(invoice_text)
     classification["invoice_fields"] = regex_fields
 
+    # schema text patterns cover fields the invoice regex does not have (e.g. the IBAN)
+    extra = {k: v for k, v in engine.scan_text(engine.get_schema("invoice"), invoice_text).items()
+             if k not in InvoiceOutput.model_fields}
     tables = extract_tables(file_obs["path"]) if file_obs.get("path") else []
-    record = build_invoice_record(regex_fields, tables, ask_fn=ask_fn)
+    record = build_invoice_record({**regex_fields, **extra}, tables, ask_fn=ask_fn)
     classification["invoice_extraction"] = record
     classification["invoice_fields"] = _merge_invoice_fields(regex_fields, record["fields"])
 
@@ -137,6 +207,10 @@ def _print_invoice(record: dict) -> None:
         print("    ⚠  NEEDS REVIEW:")
         for reason in record["review_reasons"]:
             print(f"       - {reason}")
+    for alert in record.get("memory_alerts", []):
+        if alert["severity"] == "note":
+            print(f"    🧠 Note: {alert['message']}")
+    _print_agent(record)
 
 
 def _print_document(record: dict) -> None:
@@ -152,9 +226,13 @@ def _print_document(record: dict) -> None:
         print("    ⚠  NEEDS REVIEW:")
         for reason in record["review_reasons"]:
             print(f"       - {reason}")
+    for alert in record.get("memory_alerts", []):
+        if alert["severity"] == "note":
+            print(f"    🧠 Note: {alert['message']}")
+    _print_agent(record)
 
 
-def review_document(file_obs: dict, classification: dict) -> None:
+def review_document(file_obs: dict, classification: dict, memory: Memory | None = None) -> None:
     """Accept or correct a non-invoice document the pipeline is unsure about."""
     record = classification["document_extraction"]
     schema = engine.get_schema(record["doc_type"])
@@ -174,6 +252,7 @@ def review_document(file_obs: dict, classification: dict) -> None:
             if typed:
                 corrections[name] = typed
     updated = engine.apply_corrections(schema, record, corrections)
+    _learn_labels(file_obs, record["doc_type"], corrections, memory)
     classification["document_extraction"] = updated
     append_review({"name": file_obs["name"], "path": file_obs.get("path"), "doc_type": record["doc_type"],
                    "status": "corrected" if corrections else "accepted", "corrections": corrections,
@@ -181,7 +260,19 @@ def review_document(file_obs: dict, classification: dict) -> None:
     print("     ✓ Saved — marked as human-verified")
 
 
-def review_invoice(file_obs: dict, classification: dict) -> None:
+def _learn_labels(file_obs: dict, doc_type: str, corrections: dict, memory: Memory | None) -> None:
+    if not corrections or not file_obs.get("path"):
+        return
+    memory = memory or Memory()
+    learned = learn_labels_from_corrections(memory, doc_type, extract_tables(file_obs["path"]), corrections,
+                                            file_obs["name"])
+    if learned:
+        memory.save()
+        for label, field in learned:
+            print(f"     🧠 Noted: '{label}' was printed next to the {field.replace('_', ' ')}")
+
+
+def review_invoice(file_obs: dict, classification: dict, memory: Memory | None = None) -> None:
     """Ask a human to accept or correct an invoice the pipeline is unsure about."""
     record = classification["invoice_extraction"]
     print(f"\n  🧾 Review invoice fields for {file_obs['name']}")
@@ -202,6 +293,7 @@ def review_invoice(file_obs: dict, classification: dict) -> None:
                 corrections[field] = typed
 
     updated = apply_corrections(record, corrections)
+    _learn_labels(file_obs, "invoice", corrections, memory)
     classification["invoice_extraction"] = updated
     classification["invoice_fields"] = _merge_invoice_fields(classification["invoice_fields"], updated["fields"])
     append_review({"name": file_obs["name"], "path": file_obs.get("path"),
@@ -269,8 +361,12 @@ def run_agent(
     auto_index: bool = True,
     index_sensitive: bool = False,
     table_rag_reader: str | None = None,
+    use_agents: bool = False,
+    agent_model=None,
 ) -> None:
 
+    memory = Memory()
+    engine.LEARNED_LABELS = memory.learned_labels()
     log.info("=== Local IDP Agent starting ===")
     log.info("Mode:      %s", "DRY RUN" if dry_run else "LIVE — files will be moved")
     log.info("Threshold: %.2f", confidence_threshold)
@@ -299,6 +395,9 @@ def run_agent(
         _attach_invoice_fields(file_obs, result, ask_fn=ask_fn)
         _attach_document_fields(file_obs, result, ask_fn=ask_fn)
         _attach_duplicates(file_obs, result)
+        _apply_memory(result, memory)
+        if use_agents:
+            use_agents = _run_agents(file_obs, result, agent_model)
         category = result["category"]
         confidence = result["confidence"]
         method = result["method"]
@@ -324,11 +423,14 @@ def run_agent(
         if "invoice_extraction" in result:
             _print_invoice(result["invoice_extraction"])
             if result["invoice_extraction"]["needs_review"] and collect_feedback:
-                review_invoice(file_obs, result)
+                review_invoice(file_obs, result, memory)
+        if result.get("schema_draft", {}).get("draft"):
+            print(f"    🤖 Schema agent drafted {result['schema_draft']['draft']} "
+                  "— review it, then run --approve-schema to use it")
         if "document_extraction" in result:
             _print_document(result["document_extraction"])
             if result["document_extraction"]["needs_review"] and collect_feedback:
-                review_document(file_obs, result)
+                review_document(file_obs, result, memory)
 
         if confidence < confidence_threshold:
             log.info("Skipping %s — low confidence (%.2f)", file_obs["name"], confidence)
@@ -336,6 +438,7 @@ def run_agent(
             action_log.append({"name": file_obs["name"], "action": "skipped",
                                "message": f"Low confidence: {confidence}"})
             _record_extraction(file_obs, result, action_log[-1])
+            _learn(file_obs, result, memory)
             if collect_feedback:
                 ask_for_feedback(file_obs, result)
             continue
@@ -346,6 +449,7 @@ def run_agent(
             action_log.append({"name": file_obs["name"], "action": "skipped",
                                "message": "Unknown category"})
             _record_extraction(file_obs, result, action_log[-1])
+            _learn(file_obs, result, memory)
             if collect_feedback:
                 ask_for_feedback(file_obs, result)
             continue
@@ -353,6 +457,7 @@ def run_agent(
         action_result = act(file_obs, category, dry_run=dry_run, classification=result)
         action_log.append(action_result)
         _record_extraction(file_obs, result, action_result)
+        _learn(file_obs, result, memory)
         if action_result.get("action") == "moved" and auto_index:
             _index_after_move(Path(action_result["destination"]), result, table_rag_db, index_sensitive)
 
@@ -427,6 +532,72 @@ def run_report(name: str, export_path: str | None = None) -> int:
             print(f"  ✗ {exc}")
             return 1
         print(f"  ✓ Exported {len(rows)} row(s) to {written}\n")
+    return 0
+
+
+def run_memory(forget: str | None = None, forget_label: str | None = None) -> int:
+    memory = Memory()
+    if forget:
+        removed = memory.forget_vendor(forget)
+        print(f"  {'Forgot ' + ', '.join(removed) if removed else 'No vendor named ' + repr(forget)}")
+    if forget_label:
+        print(f"  {'Forgot' if memory.forget_label(forget_label) else 'No learned label'} {forget_label!r}")
+    if forget or forget_label:
+        memory.save()
+    print(memory.summary())
+    return 0
+
+
+def run_ask(question: str, db: str | None = None, model=None) -> int:
+    try:
+        result = agents.ask(question, model=model, db=db)
+    except agents.AgentsUnavailable as exc:
+        print(f"  The corpus agent needs a local model (Ollama): {exc}")
+        return 1
+    print(f"\n🤖 {result.answer}\n")
+    return 0 if result.status == "done" else 1
+
+
+def _ask_approval(tool: str, args: dict) -> bool:
+    print(f"\n  🤖 The action agent wants to {tool.replace('_', ' ')}:")
+    for key, value in args.items():
+        text = str(value)
+        print(f"     {key}: {text if len(text) < 300 else text[:300] + '…'}")
+    return input("     Allow? [y/N]: ").strip().lower() == "y"
+
+
+def run_actions(outbox: str | None = None, auto_approve: bool = False, model=None) -> int:
+    approve = (lambda tool, args: True) if auto_approve else _ask_approval
+    try:
+        result = agents.prepare_actions(approve, outbox=outbox, model=model)
+    except agents.AgentsUnavailable as exc:
+        print(f"  The action agent needs a local model (Ollama): {exc}")
+        return 1
+    written = result.data.get("written", [])
+    print(f"\n🤖 {result.answer}")
+    print(f"  {len(written)} file(s) written to the outbox{':' if written else '.'}")
+    for path in written:
+        print(f"     {path}")
+    return 0 if result.status == "done" else 1
+
+
+def approve_schema(doc_type: str) -> int:
+    import shutil
+
+    from src.agents.tools import SCHEMA_DRAFTS
+
+    draft = SCHEMA_DRAFTS / f"{doc_type}.yaml"
+    if not draft.exists():
+        print(f"  No draft named {doc_type}.yaml in {SCHEMA_DRAFTS}")
+        return 1
+    print(draft.read_text(encoding="utf-8"))
+    if input(f"  Use this schema for '{doc_type}' documents from now on? [y/N]: ").strip().lower() != "y":
+        print("  Not activated.")
+        return 1
+    shutil.move(str(draft), str(engine.SCHEMA_DIR / draft.name))
+    engine.load_schemas.cache_clear()
+    engine.load_schemas()  # fails loudly if the schema is invalid
+    print(f"  ✓ '{doc_type}' is now a supported document type.")
     return 0
 
 
@@ -505,6 +676,19 @@ if __name__ == "__main__":
                         help="Report across processed documents: documents, invoices, spend-by-vendor, vat-summary, review")
     parser.add_argument("--export", metavar="FILE",
                         help="With --report: write the rows to a .csv or .json file")
+    parser.add_argument("--agents", action="store_true",
+                        help="Let the repair and schema agents work on documents that need them (local model)")
+    parser.add_argument("--agent-model", help="Ollama model for the agents (default: llama3.2 or $IDP_AGENT_MODEL)")
+    parser.add_argument("--ask", metavar="QUESTION", help="Ask the corpus agent about your processed documents")
+    parser.add_argument("--actions", action="store_true",
+                        help="Let the action agent prepare reminders and email drafts (asks before each)")
+    parser.add_argument("--yes", action="store_true", help="With --actions: approve every action without asking")
+    parser.add_argument("--outbox", help="With --actions: folder for reminders and drafts (default: logs/outbox)")
+    parser.add_argument("--approve-schema", metavar="DOC_TYPE",
+                        help="Activate a schema the schema agent drafted, after showing it")
+    parser.add_argument("--memory", action="store_true", help="Show what the agent remembers about vendors and labels")
+    parser.add_argument("--forget", metavar="VENDOR", help="Delete a vendor's profile from memory")
+    parser.add_argument("--forget-label", metavar="LABEL", help="Delete a learned label from memory")
     parser.add_argument("--review", action="store_true",
                         help="List documents waiting for human review")
 
@@ -569,6 +753,23 @@ if __name__ == "__main__":
             args.table_rag_reader, args.table_rag_rerank, args.table_rag_k,
         ))
 
+    if args.agent_model:
+        from src.agents import runtime as agent_runtime
+
+        agent_runtime.DEFAULT_MODEL = args.agent_model
+
+    if args.memory or args.forget or args.forget_label:
+        raise SystemExit(run_memory(args.forget, args.forget_label))
+
+    if args.ask:
+        raise SystemExit(run_ask(args.ask, args.table_rag_db))
+
+    if args.actions:
+        raise SystemExit(run_actions(args.outbox, auto_approve=args.yes))
+
+    if args.approve_schema:
+        raise SystemExit(approve_schema(args.approve_schema))
+
     if args.report:
         raise SystemExit(run_report(args.report, args.export))
 
@@ -601,4 +802,5 @@ if __name__ == "__main__":
             auto_index=not args.no_index,
             index_sensitive=args.index_sensitive,
             table_rag_reader=args.table_rag_reader,
+            use_agents=args.agents,
         )

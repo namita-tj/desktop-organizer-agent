@@ -17,6 +17,8 @@ The corpus varies what real documents vary:
   a wrong net pay, an IBAN with a bad checksum, a missing invoice number
 * **duplicates**: an invoice saved twice, an invoice re-sent as a new PDF, a bank
   statement downloaded twice
+* **changed bank details**: a vendor's later invoice asks for payment into a new IBAN
+  (the vendor memory must flag it)
 
 Usage::
 
@@ -97,11 +99,26 @@ INVOICE_SUMMARY = {"en": [("Subtotal", "VAT {r}%", "Total Due"), ("Net amount", 
 INVOICE_META = {"en": ("Invoice No", "Due Date", "Vendor"), "de": ("Rechnungsnummer", "Fällig am", "Lieferant")}
 
 
-def make_invoice(rng: random.Random, index: int, lang: str, fmt: str, error: str | None) -> Doc:
+def vendor_iban(vendor: str) -> str:
+    """Each vendor has one bank account, as in real life (stable across runs)."""
+    import hashlib
+
+    return iban_de(random.Random(int(hashlib.sha256(vendor.encode()).hexdigest(), 16)))
+
+
+def vendor_currency(vendor: str, lang: str) -> str:  # noqa: ARG001 - a vendor bills in one currency
+    import hashlib
+
+    return "EUR" if int(hashlib.sha256(vendor.encode()).hexdigest(), 16) % 3 else "USD"
+
+
+def make_invoice(rng: random.Random, index: int, lang: str, fmt: str, error: str | None,
+                 vendor: str | None = None, iban: str | None = None) -> Doc:
     layout = rng.choice(["kv", "header", "text"]) if fmt != "docx" else "kv"
     totals_inside = rng.random() < 0.6
-    currency = "EUR" if lang == "de" or rng.random() < 0.6 else "USD"
-    vendor = rng.choice(VENDORS)
+    vendor = vendor or rng.choice(VENDORS)
+    currency = vendor_currency(vendor, lang)
+    iban = iban or vendor_iban(vendor)
     invoice_no = f"{'INV' if lang == 'en' else 'RE'}-2026-{rng.randint(100, 999)}"
     due = date(rng.randint(1, 28), rng.randint(1, 12), 2027, lang)
     rate = rng.choice([0.19, 0.07])
@@ -141,14 +158,15 @@ def make_invoice(rng: random.Random, index: int, lang: str, fmt: str, error: str
     blocks.append(("p", title))
     blocks.append(("p", f"{vendor}, Hauptstraße {rng.randint(1, 90)}, Stuttgart"))
     if layout == "kv":
-        meta = ([[id_l, invoice_no]] if show_id else []) + [[due_l, due], [vendor_l, vendor]]
+        meta = ([[id_l, invoice_no]] if show_id else []) + [[due_l, due], [vendor_l, vendor], ["IBAN", iban]]
         blocks.append(("table", meta))
     elif layout == "header":
-        heads = ([id_l] if show_id else []) + [due_l, vendor_l]
-        vals = ([invoice_no] if show_id else []) + [due, vendor]
+        heads = ([id_l] if show_id else []) + [due_l, vendor_l, "IBAN"]
+        vals = ([invoice_no] if show_id else []) + [due, vendor, iban]
         blocks.append(("table", [heads, vals]))
     else:
-        lines = ([f"{id_l}: {invoice_no}"] if show_id else []) + [f"{due_l}: {due}", f"{vendor_l}: {vendor}"]
+        lines = ([f"{id_l}: {invoice_no}"] if show_id else []) + [f"{due_l}: {due}", f"{vendor_l}: {vendor}",
+                                                                 f"IBAN: {iban}"]
         blocks.append(("p", "<br/>".join(lines)))
     if totals_inside:
         for label, value in summary:
@@ -162,7 +180,8 @@ def make_invoice(rng: random.Random, index: int, lang: str, fmt: str, error: str
         blocks.append(("p", "Payment terms: 30 days. Thank you for your business."))
 
     truth = {"vendor": vendor, "invoice_id": invoice_no if show_id else None, "total_amount": printed_total,
-             "vat_rate": rate, "due_date": due, "currency": currency, "net_amount": net, "vat_amount": vat}
+             "vat_rate": rate, "due_date": due, "currency": currency, "net_amount": net, "vat_amount": vat,
+             "iban": iban}
     return Doc(f"invoice_{index:03d}.{'docx' if fmt == 'docx' else 'pdf'}", "invoice", lang, fmt,
                f"{layout}/{'totals-in-table' if totals_inside else 'totals-separate'}", title, blocks, truth,
                len(items), error, expect_review=error is not None)
@@ -498,6 +517,17 @@ def build_corpus(out: Path | str, n: int = 20, seed: int = 7, error_rate: float 
             label = {**original.label(), "file": copy_name, "injected_error": kind, "expect_review": True,
                      "notes": f"duplicate of {original.file}"}
             labels.append(label)
+        # the same vendor asks to be paid into a different account: memory must notice
+        clean = [d for d in ruled if not d.injected_error]  # memory only knows vendors it has verified
+        for k, original in enumerate(rng.sample(clean, min(len(clean), count))):
+            new_iban = iban_de(rng)
+            doc = make_invoice(rng, 900 + k, original.lang, "pdf", None, vendor=original.truth["vendor"],
+                               iban=new_iban)
+            doc.file = f"{original.file.rsplit('.', 1)[0]}_new_bank.pdf"
+            doc.injected_error, doc.expect_review = "changed_iban", True
+            doc.notes = f"same vendor as {original.file}, different IBAN"
+            render(doc, out)
+            labels.append(doc.label())
         for original in statements[:1]:
             stem, suffix = original.file.rsplit(".", 1)
             shutil.copy(out / original.file, out / f"{stem}_download2.{suffix}")

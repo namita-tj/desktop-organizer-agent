@@ -44,7 +44,8 @@ def _build_audit_entry(
     source: Path,
     destination: Path | None,
     classification: dict | None,
-    message: str = ""
+    message: str = "",
+    run_id: str | None = None,
 ) -> dict:
     """
     Build a structured audit entry from all available information.
@@ -59,6 +60,8 @@ def _build_audit_entry(
         "category":        category,
         "message":         message,
     }
+    if run_id is not None:
+        entry["run_id"] = run_id
 
     # Enrich with classification metadata if available
     if classification:
@@ -113,6 +116,7 @@ def act(
     dry_run: bool = True,
     classification: dict | None = None,
     organised_root: Path | str | None = None,
+    run_id: str | None = None,
 ) -> dict:
     """
     Move a file into Organised/<category>/ and write to audit log.
@@ -144,7 +148,7 @@ def act(
         result.update({"action": "skipped", "message": "Already organised"})
         _write_audit(_build_audit_entry(
             "skipped", file_obs, category, source, None, classification,
-            "Already organised"
+            "Already organised", run_id=run_id
         ))
         return result
 
@@ -174,7 +178,7 @@ def act(
         # Write full audit entry
         _write_audit(_build_audit_entry(
             "moved", file_obs, category, source, destination,
-            classification, "Success"
+            classification, "Success", run_id=run_id
         ))
 
         # Warn if sensitive
@@ -186,7 +190,7 @@ def act(
         print(f"  ✗ {msg}")
         result.update({"action": "error", "message": msg})
         _write_audit(_build_audit_entry(
-            "error", file_obs, category, source, None, classification, msg
+            "error", file_obs, category, source, None, classification, msg, run_id=run_id
         ))
 
     except Exception as e:
@@ -194,7 +198,7 @@ def act(
         print(f"  ✗ {msg}")
         result.update({"action": "error", "message": msg})
         _write_audit(_build_audit_entry(
-            "error", file_obs, category, source, None, classification, msg
+            "error", file_obs, category, source, None, classification, msg, run_id=run_id
         ))
 
     return result
@@ -223,9 +227,17 @@ def undo_last_run() -> list[dict]:
         print("  No moves found in log — nothing to undo.")
         return restored
 
-    # Find entries from the most recent run — same minute as last entry
-    last_timestamp = moves[-1]["timestamp"][:16]  # "2026-04-12T20:02"
-    last_run = [m for m in moves if m["timestamp"][:16] == last_timestamp]
+    latest_move = moves[-1]
+    run_id = latest_move.get("run_id")
+    if run_id is not None:
+        last_run = [move for move in moves if move.get("run_id") == run_id]
+    else:
+        # Legacy entries have no run ID; retain the previous same-minute grouping.
+        last_timestamp = latest_move["timestamp"][:16]  # "2026-04-12T20:02"
+        last_run = [
+            move for move in moves
+            if move.get("run_id") is None and move["timestamp"][:16] == last_timestamp
+        ]
 
     print(f"\n── Undoing {len(last_run)} move(s) ──────────────")
 
@@ -253,7 +265,7 @@ def undo_last_run() -> list[dict]:
             print(f"  ✓ Restored: {source.name} → {destination.parent}")
 
             # Log the undo
-            _write_audit({
+            undo_entry = {
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "action": "undone",
                 "name": entry["name"],
@@ -261,7 +273,10 @@ def undo_last_run() -> list[dict]:
                 "destination": str(destination),
                 "category": entry.get("category", ""),
                 "message": "Undo successful"
-            })
+            }
+            if entry.get("run_id") is not None:
+                undo_entry["run_id"] = entry["run_id"]
+            _write_audit(undo_entry)
             undone += 1
             restored.append({"name": entry["name"], "source": str(source), "destination": str(destination)})
 

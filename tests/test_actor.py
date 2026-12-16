@@ -191,6 +191,55 @@ class TestAlreadyOrganised:
 
 class TestUndo:
 
+    def test_undo_restores_run_across_different_minutes(self, desktop, pdf_file):
+        source = __import__("pathlib").Path(pdf_file["path"])
+        second_source = source.parent / "other.pdf"
+        second_source.write_text("second document")
+        second_obs = {**pdf_file, "name": second_source.name, "path": str(second_source)}
+        run_id = "run-across-minutes"
+
+        act(pdf_file, "Documents", dry_run=False, run_id=run_id)
+        act(second_obs, "Documents", dry_run=False, run_id=run_id)
+
+        log_path = desktop[0] / "moves.log"
+        entries = [json.loads(line) for line in log_path.read_text().splitlines()]
+        entries[0]["timestamp"] = "2026-12-16T11:59:00+00:00"
+        entries[1]["timestamp"] = "2026-12-16T12:00:00+00:00"
+        log_path.write_text("\n".join(json.dumps(entry) for entry in entries) + "\n")
+
+        restored = undo_last_run()
+
+        assert source.read_text() == "fake pdf content"
+        assert second_source.read_text() == "second document"
+        assert {entry["name"] for entry in restored} == {source.name, second_source.name}
+        assert all(entry["run_id"] == run_id for entry in entries)
+
+    def test_undo_only_restores_latest_run_when_runs_share_minute(self, desktop, pdf_file):
+        source = __import__("pathlib").Path(pdf_file["path"])
+        first_run_id = "first-run"
+        act(pdf_file, "Documents", dry_run=False, run_id=first_run_id)
+
+        second_source = source.parent / "other.pdf"
+        second_source.write_text("second document")
+        second_obs = {**pdf_file, "name": second_source.name, "path": str(second_source)}
+        second_run_id = "second-run"
+        act(second_obs, "Documents", dry_run=False, run_id=second_run_id)
+
+        log_path = desktop[0] / "moves.log"
+        entries = [json.loads(line) for line in log_path.read_text().splitlines()]
+        for entry in entries:
+            entry["timestamp"] = "2026-12-16T11:59:00+00:00"
+        log_path.write_text("\n".join(json.dumps(entry) for entry in entries) + "\n")
+
+        restored = undo_last_run()
+        organised = desktop[1] / "Documents"
+
+        assert not source.exists()
+        assert (organised / source.name).read_text() == "fake pdf content"
+        assert second_source.read_text() == "second document"
+        assert not (organised / second_source.name).exists()
+        assert [entry["name"] for entry in restored] == [second_source.name]
+
     def test_undo_conflict_leaves_both_files_unchanged(self, desktop, pdf_file):
         source = __import__("pathlib").Path(pdf_file["path"])
         original_content = source.read_text()
@@ -217,6 +266,13 @@ class TestUndo:
         other_obs = {**pdf_file, "name": other_source.name, "path": str(other_source)}
         act(other_obs, "Documents", dry_run=False)
 
+        log_path = desktop[0] / "moves.log"
+        entries = [json.loads(line) for line in log_path.read_text().splitlines()]
+        assert all("run_id" not in entry for entry in entries)
+        for entry in entries:
+            entry["timestamp"] = "2026-12-16T11:59:00+00:00"
+        log_path.write_text("\n".join(json.dumps(entry) for entry in entries) + "\n")
+
         restored = undo_last_run()
 
         assert source.read_text() == "replacement file"
@@ -224,7 +280,7 @@ class TestUndo:
         assert other_source.read_text() == "another document"
         assert [entry["name"] for entry in restored] == ["other.pdf"]
 
-        audit = [json.loads(line) for line in (desktop[0] / "moves.log").read_text().splitlines()]
+        audit = [json.loads(line) for line in log_path.read_text().splitlines()]
         assert not any(entry["action"] == "undone" and entry["name"] == source.name for entry in audit)
         assert any(entry["action"] == "undone" and entry["name"] == other_source.name for entry in audit)
 

@@ -1,4 +1,5 @@
 import argparse
+from uuid import uuid4
 from src.observer import observe_desktop
 from src.classifier import classify_file
 from src.actor import act, summarise_actions, undo_last_run, show_audit_log
@@ -365,6 +366,7 @@ def run_agent(
     agent_model=None,
 ) -> None:
 
+    run_id = str(uuid4())
     memory = Memory()
     engine.LEARNED_LABELS = memory.learned_labels()
     log.info("=== Local IDP Agent starting ===")
@@ -456,7 +458,7 @@ def run_agent(
             continue
 
         action_result = act(file_obs, category, dry_run=dry_run, classification=result,
-                            organised_root=organised_root)
+                            organised_root=organised_root, run_id=run_id)
         action_log.append(action_result)
         _record_extraction(file_obs, result, action_result)
         _learn(file_obs, result, memory)

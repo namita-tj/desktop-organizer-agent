@@ -18,11 +18,6 @@ def pdf(tmp_path):
     return path
 
 
-@pytest.fixture(autouse=True)
-def isolate_memory(tmp_path, monkeypatch):
-    monkeypatch.setattr("src.memory.MEMORY_FILE", tmp_path / "memory.json")
-
-
 class TestTableRagImport:
     def test_available_when_installed(self, monkeypatch):
         fake_tablerag.install(monkeypatch)
@@ -144,7 +139,6 @@ class TestTableSignals:
         (["Description", "Qty", "Unit Price", "Amount"], "invoice"),
         (["Bezeichnung", "Menge", "Einzelpreis", "Gesamt"], "invoice"),
         (["Date", "Description", "Debit", "Credit", "Balance"], "bank_statement"),
-        (["Course", "ECTS", "Grade"], "transcript"),
         (["Name", "Age"], None),
     ])
     def test_header_hints(self, headers, expected):
@@ -167,11 +161,16 @@ class TestClassifierUsesTables:
         monkeypatch.setattr("src.classifier._call_llm", lambda _: None)
         result = classify_file({"name": pdf.name, "path": str(pdf), "extension": ".pdf", "size_bytes": 10})
         assert result["entities"]["document_type"] == "invoice"
-        assert result["subcategory"] == "invoice"
-        assert result["evidence"]["content_signals"]["tables"]["doc_type_hint"] == "invoice"
+        assert result["doc_type"] == "invoice"
+        assert result["table_signals"]["doc_type_hint"] == "invoice"
 
     def test_tables_reach_the_llm_prompt(self, monkeypatch, pdf):
         fake_tablerag.install(monkeypatch)
+        monkeypatch.setattr("src.classifier.extract_tables", lambda _: [
+            {"table_id": "d:t1", "title": "", "headers": ["Payment reference", "Unit Price"],
+             "pages": [1], "source": "table-rag", "rows": []}])
+        monkeypatch.setattr("src.classifier.extract_text", lambda _: "")
+        monkeypatch.setattr("src.classifier.extract_entities", lambda _: {"document_type": "unknown"})
         seen = {}
 
         def fake_llm(obs):
@@ -179,20 +178,20 @@ class TestClassifierUsesTables:
             return None
 
         monkeypatch.setattr("src.classifier._call_llm", fake_llm)
-        classify_file({"name": pdf.name, "path": str(pdf), "extension": ".pdf", "size_bytes": 10})
+        classify_file({"name": "document.pdf", "path": str(pdf), "extension": ".pdf", "size_bytes": 10})
         from src.classifier import describe_tables
 
         description = describe_tables(seen["table_signals"])
-        assert "2 table(s)" in description and "Unit Price" in description and "invoice" in description
+        assert "1 table(s)" in description and "Payment reference" in description and "Unit Price" in description
 
-    def test_text_type_wins_over_table_hint(self, monkeypatch, tmp_path):
+    def test_table_hint_is_payment_document_signal(self, monkeypatch, tmp_path):
         path = tmp_path / "report.csv"
         path.write_text("Description,Qty,Unit Price,Amount\nx,1,1,1\n")
         monkeypatch.setattr("src.classifier.extract_entities",
-                            lambda text: {"document_type": "report", "is_sensitive": False})
+                            lambda text: {"document_type": "unknown", "is_sensitive": False})
         monkeypatch.setattr("src.classifier._call_llm", lambda _: None)
         result = classify_file({"name": path.name, "path": str(path), "extension": ".csv", "size_bytes": 10})
-        assert result["entities"]["document_type"] == "report"
+        assert result["doc_type"] == "invoice"
 
 
 def test_cache_is_module_level(monkeypatch, pdf):

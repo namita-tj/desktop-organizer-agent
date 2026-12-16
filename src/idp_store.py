@@ -1,11 +1,10 @@
-"""
-idp_store.py — The organiser's JSON Lines records for IDP results.
+"""JSON Lines records for payment-document extractions and human review.
 
-* ``extractions.jsonl`` — one record per processed invoice (fields, line items,
+* ``extractions.jsonl`` — one record per processed invoice or bank statement (fields, line items,
   reconciliation, provenance). Reports and exports read this file.
 * ``review_queue.jsonl`` — invoices a human should check, and what the human decided.
 
-Both live next to ``moves.log``, so tests that redirect the audit log redirect these too.
+Records live under ``logs/`` by default; tests may redirect ``LOG_DIR``.
 """
 
 from __future__ import annotations
@@ -14,11 +13,11 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
+LOG_DIR = Path(__file__).resolve().parents[1] / "logs"
+
 
 def log_dir() -> Path:
-    from src import actor  # late import: tests patch actor.MOVES_LOG
-
-    return Path(actor.MOVES_LOG).parent
+    return LOG_DIR
 
 
 def _append(name: str, entry: dict) -> dict:
@@ -52,7 +51,7 @@ def append_extraction(entry: dict) -> dict:
 
 
 def load_extractions() -> list[dict]:
-    """Latest record per document (a re-run or a move replaces the earlier record)."""
+    """Latest record per document and invoice identity."""
     latest: dict[str, dict] = {}
     for record in _read("extractions.jsonl"):
         record.setdefault("doc_type", "invoice")  # records written before other types existed

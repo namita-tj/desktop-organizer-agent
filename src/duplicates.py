@@ -3,15 +3,14 @@ duplicates.py — Catch documents that were already processed.
 
 Two kinds of duplicate, both sent to human review with the reason:
 
-* **Exact copy**: the same file content (SHA-256) exists at another path that still
-  exists, e.g. ``invoice.pdf`` in Downloads and ``invoice (1).pdf`` on the Desktop.
+* **Exact copy**: the same file content (SHA-256) exists at another path, e.g.
+  ``invoice.pdf`` and ``invoice (1).pdf``.
 * **Business duplicate**: a different file describing the same document, e.g. an
   invoice re-sent as a new PDF with the same vendor and invoice number. Each document
   type names its keys in its schema (``duplicate_keys``); any one complete key matching
   is enough.
 
-The same file seen again is *not* a duplicate: a re-run at the same path, or a file
-whose earlier path no longer exists because the agent moved it.
+The same file seen again is *not* a duplicate when it is re-run at the same path.
 """
 
 from __future__ import annotations

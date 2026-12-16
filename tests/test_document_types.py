@@ -1,4 +1,4 @@
-"""Schema-driven extraction for bank statements, payslips and receipts (extractors/engine.py)."""
+"""Schema-driven extraction for invoices and bank statements."""
 
 import pytest
 
@@ -17,10 +17,12 @@ VALID_IBAN = "DE89 3704 0044 0532 0130 00"
 
 class TestSchemas:
     def test_all_types_load(self):
-        assert sorted(load_schemas()) == ["bank_statement", "invoice", "payslip", "receipt"]
+        assert sorted(load_schemas()) == ["bank_statement", "invoice"]
 
     def test_unknown_type(self):
         assert get_schema("contract") is None
+        assert get_schema("receipt") is None
+        assert get_schema("payslip") is None
 
     def test_schema_with_unknown_check_is_rejected(self, tmp_path, monkeypatch):
         (tmp_path / "bad.yaml").write_text("doc_type: bad\nchecks: [no_such_check]\n")
@@ -102,102 +104,24 @@ class TestBankStatement:
         assert record["fields"]["opening_balance"] == 10.0
 
 
-class TestPayslip:
-    schema = staticmethod(lambda: get_schema("payslip"))
-
-    def slip(self, net="2,890.00", with_total=True, lang="en"):
-        if lang == "en":
-            earnings = table(["Description", "Amount"], [["Base salary", "3,800.00"], ["Bonus", "200.00"],
-                                                         ["Gross pay", "4,000.00"]])
-            rows = [["Income tax", "620.00"], ["Health insurance", "320.00"], ["Pension insurance", "170.00"]]
-            if with_total:
-                rows.append(["Total deductions", "1,110.00"])
-            deductions = table(["Description", "Amount"], rows, table_id="d:t2")
-            net_table = table(["Net pay", net], [], table_id="d:t3")
-        else:
-            earnings = table(["Lohnart", "Betrag"], [["Grundgehalt", "4.000,00"], ["Gesamtbrutto", "4.000,00"]])
-            deductions = table(["Lohnart", "Betrag"], [["Lohnsteuer", "620,00"], ["Krankenversicherung", "490,00"]],
-                               table_id="d:t2")
-            net_table = table(["Auszahlungsbetrag", net], [], table_id="d:t3")
-        return [earnings, deductions, net_table]
-
-    def test_fields_and_check(self):
-        record = extract(self.schema(), self.slip())
-        f = record["fields"]
-        assert (f["gross_pay"], f["total_deductions"], f["net_pay"]) == (4000.0, 1110.0, 2890.0)
-        assert record["status"] == "ok"
-
-    def test_deductions_summed_when_no_total(self):
-        record = extract(self.schema(), self.slip(with_total=False))
-        assert record["fields"]["total_deductions"] is None
-        kinds = {i["description"]: i["kind"] for i in record["line_items"]}
-        assert kinds["Income tax"] == "deduction" and kinds["Base salary"] == "earning"
-        assert record["status"] == "ok"
-
-    def test_german_payslip(self):
-        record = extract(self.schema(), self.slip(net="2.890,00", with_total=False, lang="de"))
-        assert record["fields"]["gross_pay"] == 4000.0 and record["status"] == "ok"
-
-    def test_wrong_net(self):
-        record = extract(self.schema(), self.slip(net="2,990.00"))
-        assert record["status"] == "mismatch" and record["needs_review"]
-
-    def test_net_pay_recovered_from_text(self):
-        # table-rag drops single-row tables, so the value may only exist in the text layer
-        tables = self.slip()[:2]
-        record = extract(self.schema(), tables, text="Payslip\nNet pay\n2,890.00\n")
-        assert record["fields"]["net_pay"] == 2890.0
-        assert record["field_sources"]["net_pay"]["method"] == "regex"
-        assert record["status"] == "ok"
-
-    def test_payslips_are_sensitive(self):
-        assert get_schema("payslip").sensitive and get_schema("bank_statement").sensitive
-        assert not get_schema("receipt").sensitive
-
-
-class TestReceipt:
-    schema = staticmethod(lambda: get_schema("receipt"))
-
-    def receipt(self, total="9.50"):
-        meta = table(["Store", "City Grocer"], [["Receipt No", "40417"], ["Date", "03/03/2026"]])
-        items = table(["Item", "Qty", "Price", "Amount"], [["Milk", "2", "1.25", "2.50"], ["Coffee", "1", "7.00",
-                                                                                           "7.00"]], "d:t2")
-        totals = table(["Total", total], [["incl. VAT 19%", "1.52"], ["Payment", "Card"]], "d:t3")
-        return [meta, items, totals]
-
-    def test_fields_and_items(self):
-        record = extract(self.schema(), self.receipt())
-        f = record["fields"]
-        assert (f["merchant"], f["receipt_no"], f["date"]) == ("City Grocer", "40417", "03/03/2026")
-        assert (f["total_amount"], f["vat_amount"], f["vat_rate"], f["payment_method"]) == (9.5, 1.52, 0.19, "Card")
-        assert len(record["line_items"]) == 2 and record["status"] == "ok"
-
-    def test_wrong_total(self):
-        record = extract(self.schema(), self.receipt(total="10.50"))
-        assert record["status"] == "mismatch" and record["needs_review"]
-
-    def test_german_labels(self):
-        meta = table(["Filiale", "Markthalle Süd"], [["Bon-Nr.", "123"], ["Datum", "03.03.2026"]])
-        items = table(["Artikel", "Preis"], [["Brot", "3,20"], ["Käse", "4,30"]], "d:t2")
-        totals = table(["Summe", "7,50"], [["inkl. MwSt. 19%", "1,20"], ["Zahlart", "Bar"]], "d:t3")
-        record = extract(self.schema(), [meta, items, totals])
-        assert record["fields"]["merchant"] == "Markthalle Süd" and record["fields"]["receipt_no"] == "123"
-        assert record["fields"]["total_amount"] == 7.5 and record["status"] == "ok"
-
-
 class TestCorrections:
     def test_corrections_rerun_checks_and_close_review(self):
-        schema = get_schema("receipt")
-        record = extract(schema, TestReceipt().receipt(total="10.50"))
-        fixed = apply_corrections(schema, record, {"total_amount": "9,50"})
-        assert fixed["fields"]["total_amount"] == 9.5
+        schema = get_schema("bank_statement")
+        tx = table(["Date", "Description", "Debit", "Credit", "Balance"], [
+            ["", "Opening balance", "", "", "1,000.00"],
+            ["01.03.2026", "Rent", "100.00", "", "900.00"],
+            ["", "Closing balance", "", "", "800.00"],
+        ])
+        record = extract(schema, [tx])
+        fixed = apply_corrections(schema, record, {"closing_balance": "900.00"})
+        assert fixed["fields"]["closing_balance"] == 900.0
         assert fixed["status"] == "ok" and fixed["needs_review"] is False
-        assert fixed["field_sources"]["total_amount"] == {"method": "human"}
+        assert fixed["field_sources"]["closing_balance"] == {"method": "human"}
 
 
 @pytest.mark.parametrize("label,field", [
     ("Opening balance", "opening_balance"), ("Neuer Saldo", "closing_balance"), ("Summe Haben", "total_credits"),
-    ("Gesamtbrutto", "gross_pay"), ("Auszahlungsbetrag", "net_pay"), ("Summe Abzüge", "total_deductions"),
+    ("Invoice No", "invoice_id"), ("Zahlbar bis", "due_date"),
 ])
 def test_label_rules(label, field):
     schemas = load_schemas()

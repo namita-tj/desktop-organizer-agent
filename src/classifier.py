@@ -1,78 +1,64 @@
-"""
-classifier.py — LLM-powered file classifier using local Ollama (llama3.2).
-
-Falls back to rule-based classification if Ollama is unavailable,
-so the agent always produces a result.
-"""
+"""Recognize invoice and bank-statement documents for payment exception processing."""
 
 import json
+from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from src.memory import lookup
 from src.logger import get_logger
 from src.extractor import extract_text
 from src.entities import extract_entities
 from src.tables import extract_tables, table_signals
 
 log = get_logger(__name__)
-CATEGORIES = {
-    "Documents": {"extensions": [".pdf", ".docx", ".txt", ".pptx", ".xlsx"], "keywords": ["resume", "invoice", "notes", "report", "assignment"]},
-    "Images": {"extensions": [".jpg", ".jpeg", ".png", ".svg", ".webp", ".gif"], "keywords": ["img", "image", "photo", "screenshot"]},
-    "Code": {"extensions": [".py", ".js", ".java", ".cpp", ".ts", ".rs", ".go", ".html", ".json", ".yaml", ".yml", ".toml"], "keywords": ["src", "code", "script", "main", "app"]},
-    "Archives": {"extensions": [".zip", ".rar", ".7z", ".tar", ".gz"], "keywords": ["archive", "backup"]},
-    "Installers": {"extensions": [".exe", ".msi", ".dmg", ".pkg"], "keywords": ["setup", "installer"]},
-    "Videos": {"extensions": [".mp4", ".mov", ".avi", ".mkv"], "keywords": ["video", "clip", "recording"]},
-    "Audio": {"extensions": [".mp3", ".wav", ".flac", ".aac"], "keywords": ["audio", "music", "sound", "podcast"]},
-}
-
-VALID_CATEGORIES = list(CATEGORIES.keys()) + ["Unknown"]
+PAYMENT_DOCUMENT_TYPES = ("invoice", "bank_statement")
+SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".xlsx", ".csv", ".txt"}
+PAYMENT_TERMS = (
+    "invoice", "rechnung", "due date", "total due", "bill to", "supplier", "vendor",
+    "bank statement", "kontoauszug", "iban", "opening balance", "closing balance",
+    "account holder", "debit", "credit", "payment",
+)
 
 
 class ClassificationOutput(BaseModel):
-    category: str
-    subcategory: str = ""
+    doc_type: Literal["invoice", "bank_statement", "unknown"]
     confidence: float = Field(default=0.8, ge=0.0, le=1.0)
     reasoning: str = ""
-    suggested_filename: str = ""
 
 
 def _rule_based_classify(file_obs: dict) -> dict:
     name = file_obs["name"].lower()
-    extension = file_obs["extension"].lower()
-    best_match = {"category": "Unknown", "confidence": 0.0, "signals": []}
+    table_hint = (file_obs.get("table_signals") or {}).get("doc_type_hint")
+    entity_hint = (file_obs.get("entities") or {}).get("document_type")
+    if entity_hint in PAYMENT_DOCUMENT_TYPES:
+        doc_type, confidence, signal = entity_hint, 0.85, f"content:{entity_hint}"
+    elif table_hint in PAYMENT_DOCUMENT_TYPES:
+        doc_type, confidence, signal = table_hint, 0.95, f"table:{table_hint}"
+    elif any(word in name for word in ("invoice", "rechnung", "rechnungs")):
+        doc_type, confidence, signal = "invoice", 0.65, "filename:invoice"
+    elif any(word in name for word in ("bank_statement", "bank-statement", "kontoauszug", "statement")):
+        doc_type, confidence, signal = "bank_statement", 0.65, "filename:bank_statement"
+    else:
+        doc_type, confidence, signal = "unknown", 0.0, None
 
-    for category, rules in CATEGORIES.items():
-        score = 0.0
-        signals = []
-        if extension in rules["extensions"]:
-            score += 0.6
-            signals.append(f"extension:{extension}")
-        for keyword in rules["keywords"]:
-            if keyword in name:
-                score += 0.2
-                signals.append(f"keyword:{keyword}")
-        if score > best_match["confidence"]:
-            best_match = {"category": category, "confidence": min(score, 1.0), "signals": signals}
-
-    result = {
+    return {
         "name": file_obs["name"],
-        "category": best_match["category"],
-        "confidence": round(best_match["confidence"], 2),
-        "signals": best_match["signals"],
-        "method": "rule-based",
+        "doc_type": doc_type,
+        "confidence": confidence,
+        "signals": [signal] if signal else [],
+        "reasoning": f"Recognized from {signal}" if signal else "",
+        "method": "rules",
     }
-    log.debug("Rule-based: %s → %s (%.2f)", file_obs["name"], result["category"], result["confidence"])
-    return result
 
 
 OLLAMA_URL = "http://localhost:11434"
 OLLAMA_MODEL = "llama3.2"
 
-PROMPT_TEMPLATE = """You are an enterprise document classifier.
-Classify this document based on its filename AND content.
+PROMPT_TEMPLATE = """You are a payment-document classifier.
+Identify whether this is an invoice, a bank statement, or neither.
 
-Categories: {categories}
+Allowed document types: invoice, bank_statement, unknown.
 
 Document metadata:
 Filename:   {name}
@@ -90,17 +76,15 @@ Table structure:
 
 Respond ONLY with valid JSON:
 {{
-  "category": "<category>",
-  "subcategory": "<specific type e.g. invoice, nda, lab_result>",
+  "doc_type": "<invoice, bank_statement, or unknown>",
   "confidence": <0.0-1.0>,
-  "reasoning": "<one sentence>",
-  "suggested_filename": "<structured name e.g. 2026-04-12_Siemens_Invoice_4521.pdf>"
+  "reasoning": "<one sentence>"
 }}"""
 
 
 def _escape_prompt_template(template: str) -> str:
     escaped = template.replace("{", "{{").replace("}", "}}")
-    for variable in ("categories", "name", "extension", "size_kb", "content", "entities", "tables",
+    for variable in ("name", "extension", "size_kb", "content", "entities", "tables",
                      "format_instructions"):
         escaped = escaped.replace("{{" + variable + "}}", "{" + variable + "}")
     return escaped
@@ -116,10 +100,11 @@ def _call_llm(file_obs: dict) -> dict | None:
         size_kb = round(file_obs.get("size_bytes", 0) / 1024, 1)
         prompt = PromptTemplate(
             template=_escape_prompt_template(PROMPT_TEMPLATE + "\n\n{format_instructions}"),
-            input_variables=["categories", "name", "extension", "size_kb", "content", "entities", "tables",
+            input_variables=["name", "extension", "size_kb", "content", "entities", "tables",
                              "format_instructions"],
         )
-        llm = ChatOllama(model=OLLAMA_MODEL, base_url=OLLAMA_URL, temperature=0.1, format="json", client_kwargs={"timeout": 30})
+        llm = ChatOllama(model=OLLAMA_MODEL, base_url=OLLAMA_URL, temperature=0.1,
+                         format="json", client_kwargs={"timeout": 30})
         chain = prompt | llm | parser
         parsed_output = chain.invoke({
             "name": file_obs["name"],
@@ -128,16 +113,10 @@ def _call_llm(file_obs: dict) -> dict | None:
             "content": file_obs.get("content", ""),
             "entities": json.dumps(file_obs.get("entities", {}), indent=2),
             "tables": describe_tables(file_obs.get("table_signals") or {}),
-            "categories": ", ".join(VALID_CATEGORIES),
             "format_instructions": parser.get_format_instructions(),
         })
         parsed = parsed_output.model_dump()
-
-        if parsed.get("category") not in VALID_CATEGORIES:
-            log.warning("LLM returned invalid category '%s' for %s - correcting to Unknown", parsed.get("category"), file_obs["name"])
-            parsed["category"] = "Unknown"
-
-        log.debug("LLM: %s -> %s (%.2f)", file_obs["name"], parsed["category"], parsed.get("confidence", 0))
+        log.debug("LLM: %s -> %s (%.2f)", file_obs["name"], parsed["doc_type"], parsed.get("confidence", 0))
         return parsed
     except Exception as exc:
         log.warning("Ollama LangChain call failed for %s: %s", file_obs["name"], exc)
@@ -162,6 +141,19 @@ def describe_tables(signals: dict) -> str:
 def classify_file(file_obs: dict) -> dict:
     print(f"  Classifying: {file_obs['name']}")
 
+    extension = str(file_obs.get("extension") or "").lower()
+    if not extension:
+        extension = Path(file_obs["name"]).suffix.lower()
+    if extension not in SUPPORTED_EXTENSIONS:
+        return {
+            "name": file_obs["name"],
+            "doc_type": "unknown",
+            "confidence": 0.0,
+            "signals": [],
+            "reasoning": f"Unsupported file type: {extension or 'no extension'}",
+            "method": "rules",
+        }
+
     content = ""
     entities = {}
     tables_info = table_signals([])
@@ -180,93 +172,53 @@ def classify_file(file_obs: dict) -> dict:
     enriched_obs["entities"] = entities
     enriched_obs["table_signals"] = tables_info
 
-    rule_result = _rule_based_classify(file_obs)
-    filename_signals = rule_result.get("signals", [])
-    content_signals = {
-        "content_extracted": bool(content),
-        "document_type": entities.get("document_type", "unknown") if entities else "unknown",
-        "references": entities.get("references", []) if entities else [],
-        "is_sensitive": entities.get("is_sensitive", False) if entities else False,
-        "tables": {
-            "table_count": tables_info["table_count"],
-            "doc_type_hint": tables_info["doc_type_hint"],
-            "hint_evidence": tables_info["hint_evidence"],
-        },
-    }
+    rule_result = _rule_based_classify(enriched_obs)
+    if rule_result["doc_type"] in PAYMENT_DOCUMENT_TYPES:
+        rule_result.update(entities=entities, is_sensitive=entities.get("is_sensitive", False),
+                           table_signals=tables_info)
+        return rule_result
 
-    candidates = [{"method": "rule-based", "category": rule_result["category"], "confidence": rule_result["confidence"]}]
-    evidence = {
-        "filename_signals": filename_signals,
-        "content_signals": content_signals,
-        "memory_rule": None,
-        "candidates": candidates,
-    }
-
-    memory_result = lookup(enriched_obs)
-    if memory_result:
-        memory_result["entities"] = entities
-        memory_result["is_sensitive"] = content_signals["is_sensitive"]
-        evidence["memory_rule"] = memory_result.get("matched_rule")
-        evidence["candidates"] = [
-            {"method": "memory", "category": memory_result["category"], "confidence": memory_result["confidence"]},
-            *candidates,
-        ]
-        memory_result["evidence"] = evidence
-        return memory_result
+    search_text = " ".join((file_obs["name"], content, *tables_info.get("headers", []))).casefold()
+    if not any(term in search_text for term in PAYMENT_TERMS):
+        rule_result.update(entities=entities, is_sensitive=entities.get("is_sensitive", False),
+                           table_signals=tables_info)
+        return rule_result
 
     llm_result = _call_llm(enriched_obs)
     if llm_result:
-        category = llm_result.get("category", "Unknown")
-        if category not in VALID_CATEGORIES:
-            log.warning("Correcting invalid LLM category '%s' → Unknown", category)
-            category = "Unknown"
+        doc_type = llm_result.get("doc_type")
+        if doc_type not in (*PAYMENT_DOCUMENT_TYPES, "unknown"):
+            log.warning("LLM returned unsupported document type %r for %s", doc_type, file_obs["name"])
+            doc_type = "unknown"
         try:
             confidence = round(float(llm_result.get("confidence", 0.8)), 2)
             confidence = max(0.0, min(1.0, confidence))
         except (TypeError, ValueError):
             confidence = 0.8
-
-        evidence["candidates"] = [
-            {"method": "llm", "category": category, "confidence": confidence},
-            *candidates,
-        ]
         return {
             "name": file_obs["name"],
-            "category": category,
-            "subcategory": llm_result.get("subcategory") or content_signals["document_type"],
+            "doc_type": doc_type,
             "confidence": confidence,
             "reasoning": llm_result.get("reasoning", ""),
-            "suggested_filename": llm_result.get("suggested_filename", ""),
             "entities": entities,
-            "is_sensitive": content_signals["is_sensitive"],
+            "is_sensitive": entities.get("is_sensitive", False),
             "method": "llm",
-            "evidence": evidence,
+            "table_signals": tables_info,
         }
 
-    rule_result["entities"] = entities
-    if content_signals["document_type"] != "unknown":
-        rule_result["subcategory"] = content_signals["document_type"]
-        if rule_result["category"] == "Unknown":
-            # e.g. a bank's CSV export: the extension says nothing, the content says statement
-            rule_result["category"] = "Documents"
-            rule_result["confidence"] = 0.7
-            rule_result["signals"] = rule_result.get("signals", []) + [f"content:{content_signals['document_type']}"]
-            evidence["candidates"][0].update(category="Documents", confidence=0.7)
-    rule_result["is_sensitive"] = content_signals["is_sensitive"]
-    rule_result["evidence"] = evidence
+    rule_result.update(entities=entities, is_sensitive=entities.get("is_sensitive", False),
+                       table_signals=tables_info)
     return rule_result
 
 
 if __name__ == "__main__":
     samples = [
-        {"name": "resume_final_v3.pdf", "extension": ".pdf", "size_bytes": 204800},
-        {"name": "screenshot_2024.png", "extension": ".png", "size_bytes": 512000},
-        {"name": "data_pipeline.py", "extension": ".py", "size_bytes": 8192},
-        {"name": "project_backup.zip", "extension": ".zip", "size_bytes": 1048576},
+        {"name": "invoice_4521.pdf", "extension": ".pdf", "size_bytes": 204800},
+        {"name": "kontoauszug_march.csv", "extension": ".csv", "size_bytes": 512000},
         {"name": "random_thing_xyz123.blob", "extension": ".blob", "size_bytes": 1024},
     ]
     for sample in samples:
         result = classify_file(sample)
-        print(f"  -> {result['category']} ({result['confidence']}) [{result['method']}]")
+        print(f"  -> {result['doc_type']} ({result['confidence']}) [{result['method']}]")
         if result.get("reasoning"):
             print(f"     Reason: {result['reasoning']}")

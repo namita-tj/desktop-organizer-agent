@@ -1,10 +1,8 @@
-"""
-reports.py — Reports and exports across every processed invoice.
+"""Reports and exports for processed invoices and bank statements.
 
-Reads ``extractions.jsonl`` (written by the organiser for each extracted document, in dry runs too),
-so the numbers come from the same table-grounded, reconciled extraction the audit trail
-shows. Questions that need the documents themselves go to table-rag with
-``--table-rag-ask-corpus``.
+Reads ``extractions.jsonl`` (written for each extracted payment document),
+so the numbers come from the same table-grounded, reconciled extraction the review queue
+shows.
 """
 
 from __future__ import annotations
@@ -19,8 +17,7 @@ from src.idp_store import load_extractions, pending_reviews
 REPORTS = ("documents", "invoices", "spend-by-vendor", "vat-summary", "review", "payments")
 
 # The figure that best summarises each document type in the documents report.
-KEY_FIGURE = {"invoice": "total_amount", "receipt": "total_amount", "bank_statement": "closing_balance",
-              "payslip": "net_pay"}
+KEY_FIGURE = {"invoice": "total_amount", "bank_statement": "closing_balance"}
 
 EXPORT_COLUMNS = [
     "name", "path", "vendor", "invoice_id", "due_date", "currency", "net_amount", "vat_rate", "vat_amount",
@@ -30,7 +27,7 @@ EXPORT_COLUMNS = [
 
 
 def document_rows() -> list[dict]:
-    """Every extracted document, whatever its type."""
+    """Every extracted invoice and bank statement."""
     rows = []
     for record in load_extractions():
         fields = record.get("fields") or {}
@@ -147,7 +144,7 @@ def _fmt(value) -> str:
 def print_report(name: str, rows: list[dict]) -> None:
     print(f"\n── Report: {name} ({len(rows)} row(s)) ──────────")
     if not rows:
-        print("  Nothing yet. Run the organiser on a folder with invoices first.")
+        print("  Nothing yet. Process a folder containing invoices or bank statements first.")
         print("─────────────────────────────────────────\n")
         return
     columns = list(rows[0].keys())

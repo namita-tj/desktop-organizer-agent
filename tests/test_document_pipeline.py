@@ -1,7 +1,6 @@
-"""Bank statements, payslips and receipts through the organiser pipeline (main.py)."""
+"""Bank-statement extraction, checks and human review in the payment pipeline."""
 
 import csv
-import json
 
 import pytest
 
@@ -18,22 +17,18 @@ ROWS = [["Date", "Description", "Debit", "Credit", "Balance"],
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    desktop = tmp_path / "Desktop"
-    desktop.mkdir()
-    monkeypatch.setattr("src.actor.ORGANISED_ROOT", tmp_path / "Organised")
-    monkeypatch.setattr("src.actor.MOVES_LOG", tmp_path / "logs" / "moves.log")
-    monkeypatch.setattr("src.memory.MEMORY_FILE", tmp_path / "memory.json")
+    folder = tmp_path / "Documents"
+    folder.mkdir()
+    monkeypatch.setattr("src.idp_store.LOG_DIR", tmp_path / "logs")
+    monkeypatch.setattr("src.idp_memory.MEMORY_PATH", tmp_path / "memory.json")
     monkeypatch.setattr("src.classifier._call_llm", lambda _: None)
-    indexed = []
-    monkeypatch.setattr(main, "index_document", lambda path, db: indexed.append(str(path)) or {
-        "status": "added", "doc_id": "x", "path": str(path), "db": db, "tables": 1, "rows": 1})
-    return {"desktop": desktop, "tmp": tmp_path, "indexed": indexed, "monkeypatch": monkeypatch}
+    return {"folder": folder, "tmp": tmp_path, "monkeypatch": monkeypatch}
 
 
 def _run(env, files, **kwargs):
     observations = [{"name": f.name, "path": str(f), "extension": f.suffix, "size_bytes": f.stat().st_size}
                     for f in files]
-    env["monkeypatch"].setattr(main, "observe_desktop", lambda path=None: [dict(o) for o in observations])
+    env["monkeypatch"].setattr(main, "observe_files", lambda path=None: [dict(o) for o in observations])
     main.run_agent(**kwargs)
 
 
@@ -43,54 +38,54 @@ def _csv(path, rows):
     return path
 
 
-def test_bank_statement_csv_is_extracted_and_audited(env):
-    statement = _csv(env["desktop"] / "statement_march.csv", ROWS)
-    _run(env, [statement], dry_run=False)
-    entry = json.loads((env["tmp"] / "logs" / "moves.log").read_text().splitlines()[0])
-    assert entry["document_check"]["doc_type"] == "bank_statement"
-    assert entry["document_check"]["status"] == "ok"
-    assert entry["document_fields"]["closing_balance"] == 2300.0
-    assert entry["is_sensitive"] is True  # bank statements are sensitive by schema
+def test_bank_statement_csv_is_extracted_and_source_is_unchanged(env):
+    statement = _csv(env["folder"] / "statement_march.csv", ROWS)
+    original = statement.read_bytes()
+    _run(env, [statement])
     record = load_extractions()[0]
-    assert record["doc_type"] == "bank_statement" and len(record["line_items"]) == 2
+    assert record["doc_type"] == "bank_statement"
+    assert record["status"] == "ok"
+    assert record["fields"]["closing_balance"] == 2300.0
+    assert record["is_sensitive"] is True
+    assert len(record["line_items"]) == 2
+    assert statement.read_bytes() == original
+    assert not (env["folder"] / "Organised").exists()
 
 
 def test_broken_statement_goes_to_review(env):
-    rows = [r[:] for r in ROWS]
+    rows = [row[:] for row in ROWS]
     rows[-1][-1] = "2,400.00"
-    _run(env, [_csv(env["desktop"] / "statement.csv", rows)], dry_run=True)
+    _run(env, [_csv(env["folder"] / "statement.csv", rows)])
     pending = pending_reviews()
     assert pending[0]["doc_type"] == "bank_statement"
     assert "opening + credits - debits = closing" in pending[0]["reasons"][0]
 
 
-def test_feedback_review_for_other_types(env, monkeypatch):
-    rows = [r[:] for r in ROWS]
+def test_human_review_corrects_statement_and_closes_queue(env, monkeypatch):
+    rows = [row[:] for row in ROWS]
     rows[-1][-1] = "2,400.00"
-    answers = iter(["e", "", "", "", "", "2300", "", "", "", "y"])
+    answers = iter(["e", "", "", "", "", "2300", "", "", ""])
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
-    _run(env, [_csv(env["desktop"] / "statement.csv", rows)], dry_run=False, collect_feedback=True)
-    entry = json.loads((env["tmp"] / "logs" / "moves.log").read_text().splitlines()[0])
-    assert entry["document_check"]["reviewed_by"] == "human"
-    assert entry["document_fields"]["closing_balance"] == 2300.0
+    _run(env, [_csv(env["folder"] / "statement.csv", rows)], collect_feedback=True)
+    record = load_extractions()[0]
+    assert record["reviewed_by"] == "human"
+    assert record["fields"]["closing_balance"] == 2300.0
     assert pending_reviews() == []
 
 
-def test_documents_report_covers_every_type(env):
-    _run(env, [_csv(env["desktop"] / "statement.csv", ROWS)], dry_run=True)
+def test_document_report_includes_supported_types(env):
+    _run(env, [_csv(env["folder"] / "statement.csv", ROWS)])
     rows = reports.build_report("documents")
     assert rows[0]["doc_type"] == "bank_statement"
     assert (rows[0]["key_figure"], rows[0]["value"], rows[0]["check"]) == ("closing_balance", 2300.0, "ok")
-    assert reports.build_report("invoices") == []  # other types stay out of invoice reports
+    assert reports.build_report("invoices") == []
 
 
 @pytest.mark.parametrize("classification,expected", [
-    ({"subcategory": "invoice"}, "invoice"),
-    ({"subcategory": "Bank statement"}, "bank_statement"),
-    ({"subcategory": "", "entities": {"document_type": "payslip"}}, "payslip"),
-    ({"subcategory": "Kassenbon"}, "receipt"),
-    ({"subcategory": "lohnabrechnung"}, "payslip"),
-    ({"subcategory": "contract"}, None),
+    ({"doc_type": "invoice"}, "invoice"),
+    ({"doc_type": "bank_statement"}, "bank_statement"),
+    ({"entities": {"document_type": "payslip"}}, None),
+    ({"entities": {"document_type": "receipt"}}, None),
     ({"entities": {"document_type": "unknown"}}, None),
 ])
 def test_document_type_mapping(classification, expected):

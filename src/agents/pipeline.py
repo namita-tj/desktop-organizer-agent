@@ -1,12 +1,8 @@
-"""
-pipeline.py — Where the agents plug into document processing.
+"""Repair-agent integration for payment-document processing.
 
 * ``repair_document``: a document that failed its checks or lacks a required field goes
   to the repair agent. Its fix is applied only if ``propose_fix`` verified it (every value
   printed, all checks pass); either way its explanation is kept for the human reviewer.
-* ``draft_schema``: a document with tables but no known type goes to the schema agent,
-  which may save an inactive draft schema.
-* ``ask`` / ``prepare_actions``: the corpus and action agents, started from the CLI.
 
 When the local model is unreachable, the agents are skipped and processing continues
 unchanged.
@@ -129,30 +125,3 @@ def repair_document(file_obs: dict, classification: dict, tables: list[dict], te
                 pass
     record["agent"] = outcome
     return outcome
-
-
-def draft_schema(file_obs: dict, tables: list[dict], text: str, model=None, drafts_dir=None) -> dict:
-    spec = get_agent("schema")
-    ctx = AgentContext(document={"name": file_obs["name"], "tables": tables, "text": text, "record": {}})
-    if drafts_dir:
-        ctx.data["drafts_dir"] = drafts_dir
-    task = (f"'{file_obs['name']}' has {len(tables)} table(s) but no schema matches it. "
-            "Work out what kind of document it is and draft a schema for its type.")
-    result = _check(run(spec, task, ctx, model=model))
-    return {"agent": "schema", "status": result.status, "answer": result.answer, "draft": result.data.get("draft")}
-
-
-def ask(question: str, model=None, db: str | None = None) -> AgentResult:
-    ctx = AgentContext()
-    if db:
-        ctx.data["db"] = db
-    return _check(run(get_agent("corpus"), question, ctx, model=model))
-
-
-def prepare_actions(approve, outbox=None, model=None, today=None) -> AgentResult:
-    ctx = AgentContext(approve=approve, outbox=outbox)
-    if today:
-        ctx.data["today"] = today
-    task = ("Prepare follow-ups: reminders for unpaid invoices due within 14 days or overdue, and email drafts "
-            "for invoices whose numbers do not add up.")
-    return _check(run(get_agent("action"), task, ctx, model=model))

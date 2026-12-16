@@ -1,12 +1,11 @@
 """Vendor profiles and learned labels (src/idp_memory.py), and how the pipeline uses them."""
 
-import json
-
 import pytest
 
 import main
 from extractors import engine
 from src.idp_memory import Memory, learn_labels_from_corrections, mask, number_shape
+from src.idp_store import load_extractions
 from tests.helpers import fake_tablerag
 
 IBAN_A = "DE89 3704 0044 0532 0130 00"
@@ -75,7 +74,6 @@ class TestProfiles:
             memory.learn_document("invoice", invoice(), "a.pdf", "sha", "agent")
 
     def test_sensitive_types_are_not_profiled(self, memory):
-        assert not memory.learn_document("payslip", {"employer": "X"}, "p.pdf", "s", "verified")
         assert not memory.learn_document("bank_statement", {"iban": IBAN_A}, "b.pdf", "s", "verified")
 
     def test_persistence_forget_and_broken_files(self, tmp_path):
@@ -136,15 +134,10 @@ class TestLearnedLabels:
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    desktop = tmp_path / "Desktop"
+    desktop = tmp_path / "Documents"
     desktop.mkdir()
-    monkeypatch.setattr("src.actor.ORGANISED_ROOT", tmp_path / "Organised")
-    monkeypatch.setattr("src.actor.MOVES_LOG", tmp_path / "logs" / "moves.log")
-    monkeypatch.setattr("src.memory.MEMORY_FILE", tmp_path / "memory.json")
-    monkeypatch.setattr("src.classifier._call_llm", lambda _: {"category": "Documents", "subcategory": "invoice",
-                                                               "confidence": 0.95})
-    monkeypatch.setattr(main, "index_document", lambda path, db: {"status": "added", "doc_id": "x", "path": str(path),
-                                                                  "db": db, "tables": 2, "rows": 7})
+    monkeypatch.setattr("src.idp_store.LOG_DIR", tmp_path / "logs")
+    monkeypatch.setattr("src.idp_memory.MEMORY_PATH", tmp_path / "memory.json")
     return {"desktop": desktop, "tmp": tmp_path, "mp": monkeypatch}
 
 
@@ -154,25 +147,25 @@ def _process(env, name, iban, invoice_no, **kwargs):
     path = env["desktop"] / name
     path.write_bytes(f"%PDF {name}".encode())
     obs = {"name": path.name, "path": str(path), "extension": ".pdf", "size_bytes": path.stat().st_size}
-    env["mp"].setattr(main, "observe_desktop", lambda path=None: [dict(obs)])
+    env["mp"].setattr(main, "observe_files", lambda path=None: [dict(obs)])
     main.run_agent(**kwargs)
-    return [json.loads(line) for line in (env["tmp"] / "logs" / "moves.log").read_text().splitlines()][-1]
+    return next(record for record in load_extractions() if record["name"] == name)
 
 
 def test_changed_iban_is_caught_and_a_person_can_accept_it(env, monkeypatch):
-    first = _process(env, "nordlicht_jan.pdf", IBAN_A, "INV-2026-001", dry_run=False)
-    assert first["invoice_check"]["needs_review"] is False
+    first = _process(env, "nordlicht_jan.pdf", IBAN_A, "INV-2026-001")
+    assert first["needs_review"] is False
     assert Memory().profile("invoice", {"vendor": "Nordlicht GmbH"})["fields"]["iban"]["value"] == IBAN_A
 
-    second = _process(env, "nordlicht_feb.pdf", IBAN_B, "INV-2026-002", dry_run=False)
-    assert second["invoice_check"]["needs_review"] is True
-    assert second["invoice_check"]["memory_alerts"][0].startswith("IBAN changed for Nordlicht GmbH")
+    second = _process(env, "nordlicht_feb.pdf", IBAN_B, "INV-2026-002")
+    assert second["needs_review"] is True
+    assert second["memory_alerts"][0]["message"].startswith("IBAN changed for Nordlicht GmbH")
     assert Memory().profile("invoice", {"vendor": "Nordlicht GmbH"})["fields"]["iban"]["value"] == IBAN_A
 
-    answers = iter(["a", "y"])  # the person confirms the new bank details, then the category
+    answers = iter(["a"])
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
-    third = _process(env, "nordlicht_mar.pdf", IBAN_B, "INV-2026-003", dry_run=False, collect_feedback=True)
-    assert third["invoice_check"]["reviewed_by"] == "human"
+    third = _process(env, "nordlicht_mar.pdf", IBAN_B, "INV-2026-003", collect_feedback=True)
+    assert third["reviewed_by"] == "human"
     profile = Memory().profile("invoice", {"vendor": "Nordlicht GmbH"})
     assert profile["fields"]["iban"]["value"] == IBAN_B and profile["fields"]["iban"]["previous"]
 
@@ -186,7 +179,7 @@ def test_agent_fixes_do_not_teach_the_memory(env, tmp_path):
 
 
 def test_memory_cli(env, capsys):
-    _process(env, "nordlicht_jan.pdf", IBAN_A, "INV-2026-001", dry_run=False)
+    _process(env, "nordlicht_jan.pdf", IBAN_A, "INV-2026-001")
     assert main.run_memory() == 0
     assert "Nordlicht GmbH [invoice]: 1 document(s)" in capsys.readouterr().out
     main.run_memory(forget="Nordlicht GmbH")

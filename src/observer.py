@@ -1,9 +1,4 @@
-"""
-observer.py — Scans a directory and returns file observations.
-
-Defaults to ~/Desktop but accepts any path via observe_desktop(path=...)
-or the DESKTOP_PATH module-level variable.
-"""
+"""Scan a directory and return file observations."""
 
 from pathlib import Path
 from src.logger import get_logger
@@ -14,11 +9,11 @@ log = get_logger(__name__)
 IGNORED_EXTENSIONS = {".DS_Store", ".localized"}
 IGNORED_NAMES      = {".DS_Store", "desktop.ini", "Thumbs.db"}
 
-DESKTOP_PATH = Path.home() / "Desktop"
+DEFAULT_SCAN_PATH = Path.home() / "Desktop"
 
 
-def observe_desktop(path=None) -> list:
-    scan_path = Path(path) if path else DESKTOP_PATH
+def observe_files(path=None) -> list:
+    scan_path = Path(path) if path else DEFAULT_SCAN_PATH
 
     if not scan_path.exists():
         log.warning("Scan path does not exist: %s", scan_path)

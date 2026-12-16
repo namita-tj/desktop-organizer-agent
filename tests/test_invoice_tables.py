@@ -180,36 +180,6 @@ class TestInvoiceRecord:
         assert record["fields"]["vat_rate"] == 0.07
         assert record["field_sources"]["vat_rate"]["method"] == "derived"
 
-    def test_table_rag_fallback_fills_missing_fields(self):
-        asked = []
-
-        def ask(field, question):
-            asked.append(field)
-            answers = {"invoice_id": {"answer": "R-9", "how": "reader", "source": [{"document": "d", "page": 2}]},
-                       "total_amount": {"answer": "€ 42,00", "how": "reader", "source": [{"page": 2}]},
-                       "vendor": {"answer": "NOT FOUND", "source": []}}
-            return answers.get(field)
-
-        record = build_invoice_record(dict(EMPTY), [], ask_fn=ask)
-        assert record["fields"]["invoice_id"] == "R-9"
-        assert record["fields"]["total_amount"] == 42.0
-        assert record["fields"]["vendor"] is None
-        assert record["field_sources"]["invoice_id"]["method"] == "table-rag"
-        assert record["field_confidence"]["total_amount"] == 0.85
-        assert set(asked) == {"invoice_id", "total_amount", "due_date", "vendor"}
-
-    def test_fallback_is_not_asked_for_found_fields_and_errors_are_ignored(self):
-        def ask(field, question):
-            raise RuntimeError("model missing")
-
-        record = build_invoice_record({**EMPTY, "invoice_id": "A"}, tables(), ask_fn=ask)
-        assert record["fields"]["total_amount"] == 1428.0
-
-    def test_answers_without_source_are_rejected(self):
-        record = build_invoice_record(dict(EMPTY), [], ask_fn=lambda f, q: {"answer": "R-1", "source": []})
-        assert record["fields"]["invoice_id"] is None
-
-
 class TestCorrections:
     def test_corrections_close_the_review(self):
         record = build_invoice_record(dict(EMPTY), tables(total="1,482.00"))

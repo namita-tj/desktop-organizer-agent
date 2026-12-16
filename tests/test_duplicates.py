@@ -1,13 +1,12 @@
 """Duplicate detection (src/duplicates.py) and its place in the pipeline."""
 
-import json
 import shutil
 
 import pytest
 
 import main
 from src.duplicates import file_sha256, find_duplicates
-from src.idp_store import pending_reviews
+from src.idp_store import load_extractions, pending_reviews
 from tests.helpers import fake_tablerag
 
 KEYS = [["vendor", "invoice_id"], ["vendor", "total_amount", "due_date"]]
@@ -59,7 +58,7 @@ class TestFindDuplicates:
         assert find_duplicates("invoice", fields, "new", str(tmp_path / "b.pdf"), [earlier(tmp_path)], KEYS) == []
 
     def test_other_document_types_are_ignored(self, tmp_path):
-        record = earlier(tmp_path, doc_type="receipt")
+        record = earlier(tmp_path, doc_type="bank_statement")
         assert find_duplicates("invoice", dict(FIELDS), "new", str(tmp_path / "b.pdf"), [record], KEYS) == []
 
     def test_reported_once_per_earlier_document(self, tmp_path):
@@ -74,27 +73,18 @@ class TestFindDuplicates:
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    desktop = tmp_path / "Desktop"
+    desktop = tmp_path / "Documents"
     desktop.mkdir()
-    monkeypatch.setattr("src.actor.ORGANISED_ROOT", tmp_path / "Organised")
-    monkeypatch.setattr("src.actor.MOVES_LOG", tmp_path / "logs" / "moves.log")
-    monkeypatch.setattr("src.memory.MEMORY_FILE", tmp_path / "memory.json")
-    monkeypatch.setattr("src.classifier._call_llm", lambda _: {"category": "Documents", "subcategory": "invoice",
-                                                               "confidence": 0.95})
-    monkeypatch.setattr(main, "index_document", lambda path, db: {"status": "added", "doc_id": "x", "path": str(path),
-                                                                  "db": db, "tables": 2, "rows": 7})
+    monkeypatch.setattr("src.idp_store.LOG_DIR", tmp_path / "logs")
+    monkeypatch.setattr("src.idp_memory.MEMORY_PATH", tmp_path / "memory.json")
     fake_tablerag.install(monkeypatch)
     return {"desktop": desktop, "tmp": tmp_path, "mp": monkeypatch}
 
 
 def _run(env, paths, **kwargs):
     obs = [{"name": p.name, "path": str(p), "extension": p.suffix, "size_bytes": p.stat().st_size} for p in paths]
-    env["mp"].setattr(main, "observe_desktop", lambda path=None: [dict(o) for o in obs])
+    env["mp"].setattr(main, "observe_files", lambda path=None: [dict(o) for o in obs])
     main.run_agent(**kwargs)
-
-
-def _audit(env):
-    return [json.loads(line) for line in (env["tmp"] / "logs" / "moves.log").read_text().splitlines()]
 
 
 def test_copy_in_the_same_run_is_flagged(env):
@@ -102,7 +92,7 @@ def test_copy_in_the_same_run_is_flagged(env):
     first.write_bytes(b"%PDF fake invoice")
     copy = env["desktop"] / "nordlicht_invoice_copy.pdf"
     shutil.copy(first, copy)
-    _run(env, [first, copy], dry_run=True)
+    _run(env, [first, copy])
     pending = pending_reviews()
     assert [p["name"] for p in pending] == ["nordlicht_invoice_copy.pdf"]
     assert pending[0]["reasons"] == ["possible duplicate of nordlicht_invoice.pdf (identical file)"]
@@ -111,23 +101,24 @@ def test_copy_in_the_same_run_is_flagged(env):
 def test_resent_invoice_in_a_later_run_is_flagged(env, monkeypatch):
     first = env["desktop"] / "nordlicht_invoice.pdf"
     first.write_bytes(b"%PDF first version")
-    _run(env, [first], dry_run=False)
+    _run(env, [first])
     resent = env["desktop"] / "nordlicht_invoice_resent.pdf"
     resent.write_bytes(b"%PDF a different file, same invoice")
-    _run(env, [resent], dry_run=False)
-    entries = _audit(env)
-    assert entries[0]["invoice_check"]["duplicate_of"] == []
-    assert entries[1]["invoice_check"]["duplicate_of"] == ["nordlicht_invoice.pdf"]
-    assert entries[1]["invoice_check"]["needs_review"] is True
-    assert "same vendor, invoice id" in entries[1]["invoice_check"]["review_reasons"][0]
+    _run(env, [resent])
+    entries = {entry["name"]: entry for entry in load_extractions()}
+    assert entries["nordlicht_invoice.pdf"].get("duplicates", []) == []
+    assert [duplicate["name"] for duplicate in entries["nordlicht_invoice_resent.pdf"]["duplicates"]] == [
+        "nordlicht_invoice.pdf"]
+    assert entries["nordlicht_invoice_resent.pdf"]["needs_review"] is True
+    assert "same vendor, invoice id" in entries["nordlicht_invoice_resent.pdf"]["review_reasons"][0]
 
 
-def test_dry_run_then_live_run_is_not_a_duplicate(env):
+def test_rerunning_same_source_is_not_a_duplicate(env):
     first = env["desktop"] / "nordlicht_invoice.pdf"
     first.write_bytes(b"%PDF once")
-    _run(env, [first], dry_run=True)
-    _run(env, [first], dry_run=False)
-    assert _audit(env)[0]["invoice_check"]["duplicate_of"] == []
+    _run(env, [first])
+    _run(env, [first])
+    assert load_extractions()[0].get("duplicates", []) == []
     assert pending_reviews() == []
 
 
@@ -138,7 +129,7 @@ def test_duplicates_in_reports(env):
     first.write_bytes(b"%PDF one")
     second = env["desktop"] / "b_invoice.pdf"
     second.write_bytes(b"%PDF two")
-    _run(env, [first, second], dry_run=True)
+    _run(env, [first, second])
     rows = {r["name"]: r for r in build_report("invoices")}
     assert rows["a_invoice.pdf"]["duplicate_of"] == ""
     assert rows["b_invoice.pdf"]["duplicate_of"] == "a_invoice.pdf"

@@ -1,13 +1,7 @@
-# Agents
+# Repair agent
 
-Each agent is one Markdown file. The front matter is its contract; the body is its instructions.
-
-| Agent | Role | Trigger | Writes | Asks first |
-|---|---|---|---|---|
-| [`repair`](repair.md) | Fix a document whose checks failed, using only values printed in it | `--agents`, document needs review | nothing (the pipeline applies a verified fix) | – |
-| [`schema`](schema.md) | Draft a schema for an unknown document type | `--agents`, tables but no schema | a draft in `extractors/schemas/drafts/` | – (drafts are inactive until `--approve-schema`) |
-| [`corpus`](corpus.md) | Answer questions across processed documents | `--ask "…"` | nothing (read-only) | – |
-| [`action`](action.md) | Due-date reminders and vendor email drafts | `--actions` | `.ics` / email drafts in the outbox | every write |
+The repair agent is defined by [`repair.md`](repair.md). Its front matter is the
+runtime-enforced contract; the body contains its instructions.
 
 ## Format
 
@@ -25,6 +19,7 @@ model: llama3.2                   # optional; default $IDP_AGENT_MODEL or llama3
 Instructions for the model…
 ```
 
-The runtime (`src/agents/runtime.py`) enforces the contract regardless of what the model says: a tool outside the list is refused, a tool that writes more than `writes` allows makes the file fail to load, approvals are asked before writes, and the loop stops at `max_steps`. **No tool writes to memory** — memory only learns from verified documents and human confirmations. Every run is logged to `logs/agents.jsonl`.
+The runtime (`src/agents/runtime.py`) enforces the contract regardless of what the model says: a tool outside the list is refused, a tool that writes more than `writes` allows makes the file fail to load, and the loop stops at `max_steps`. **No tool writes to memory** — memory only learns from verified documents and human confirmations. Every run is logged to `logs/agents.jsonl`.
 
-Agents run on a local model through [Ollama](https://ollama.com) (`ollama pull llama3.2`). Without Ollama they are skipped and the pipeline works exactly as before.
+It runs on a local model through [Ollama](https://ollama.com) (`ollama pull llama3.2`).
+Without Ollama, the repair step is skipped and deterministic extraction continues.

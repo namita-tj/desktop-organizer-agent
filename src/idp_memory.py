@@ -3,7 +3,7 @@ idp_memory.py — What the agent remembers between runs, and how it uses it.
 
 Two kinds of memory, both structured, both traceable, both deletable:
 
-* **Vendor profiles** (invoices and receipts): the IBAN, currency, VAT rate, invoice-number
+* **Vendor profiles** (invoices): the IBAN, currency, VAT rate, invoice-number
   shape and usual amounts each vendor has used before. A new document is compared with its
   vendor's profile:
 
@@ -38,7 +38,6 @@ OUTLIER_FACTOR = 3.0
 # doc_type -> (field naming the vendor, fields to remember, amount field, number field)
 PROFILED = {
     "invoice": ("vendor", ("iban", "currency", "vat_rate"), "total_amount", "invoice_id"),
-    "receipt": ("merchant", ("currency",), "total_amount", None),
 }
 REVIEW_FIELDS = {"iban", "currency"}  # a change in these needs a person
 

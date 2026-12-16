@@ -1,5 +1,5 @@
 """
-tables.py — One table layer for every document type.
+tables.py — One table layer for payment-document extraction.
 
 PDFs are read by table-rag's structure-aware ingestion (``ingest_structured``), which keeps
 each table row exactly as printed together with its page, table and row id. DOCX, XLSX and
@@ -19,9 +19,7 @@ Each table is a plain dict::
     }
 
 Ingestion results are cached per file (name, size, modification time), so one PDF is parsed
-once per run even though the classifier, the invoice extractor and the indexer all need it.
-A moved file keeps its name, size and modification time, so indexing after a move reuses
-the cached result too.
+once per run even when recognition and extraction both need its tables.
 """
 
 from __future__ import annotations
@@ -268,20 +266,6 @@ HEADER_HINTS: dict[str, list[tuple[str, ...]]] = {
     "bank_statement": [
         ("debit", "withdrawal", "withdrawals", "soll", "belastung"),
         ("credit", "deposit", "deposits", "haben", "gutschrift"),
-    ],
-    "transcript": [
-        ("grade", "note", "mark", "bewertung"),
-        ("ects", "credits", "credit points", "cp", "lp", "leistungspunkte"),
-    ],
-    "payslip": [
-        ("gross", "brutto"),
-        ("net", "netto"),
-        ("deduction", "deductions", "abzüge", "lohnsteuer", "tax"),
-    ],
-    "timesheet": [
-        ("date", "datum", "day", "tag"),
-        ("hours", "stunden", "start", "beginn"),
-        ("project", "task", "projekt", "tätigkeit", "activity", "end", "ende"),
     ],
 }
 

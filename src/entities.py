@@ -1,4 +1,4 @@
-"""Document entity extraction, reusing table-rag numeric normalization when available."""
+"""Extract payment-document entities used for recognition and review."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import re
 
 
 def extract_entities(text: str) -> dict:
-    """Return the stable entity schema consumed by classification and audit code."""
+    """Return the entity data used by document recognition and extraction."""
     text = text or ""
     return {
         "amounts": _find_amounts(text),
@@ -42,7 +42,7 @@ def _find_dates(text: str) -> list[str]:
 
 
 def _find_references(text: str) -> list[str]:
-    pattern = r"\b(?:INV|PO|REF|NDA|CONTRACT|CASE|FILE|DOC)[-#]?\d+\b"
+    pattern = r"\b(?:INV|PO|REF)[-#]?\d+\b"
     return re.findall(pattern, text, re.IGNORECASE)[:5]
 
 
@@ -53,14 +53,6 @@ def _infer_document_type(text: str) -> str:
                     "rechnungsbetrag", "zwischensumme", "nettobetrag", "zahlbar bis", "gesamtbetrag"],
         "bank_statement": ["statement", "kontoauszug", "opening balance", "closing balance", "anfangssaldo",
                            "endsaldo", "account number", "iban"],
-        "payslip": ["payslip", "pay slip", "lohnabrechnung", "gehaltsabrechnung", "gross pay", "net pay",
-                    "brutto", "netto", "lohnsteuer"],
-        "contract": ["agreement", "hereby agrees", "terms and conditions", "signed by"],
-        "nda": ["non-disclosure", "confidential", "shall not disclose"],
-        "report": ["executive summary", "findings", "methodology", "conclusion"],
-        "receipt": ["receipt", "paid", "transaction", "thank you for your purchase", "kassenbon",
-                    "vielen dank für ihren einkauf", "bon-nr"],
-        "lab_result": ["specimen", "result", "reference range", "normal", "abnormal"],
     }
     for doc_type, keywords in signals.items():
         if sum(keyword in text_lower for keyword in keywords) >= 2:

@@ -1,5 +1,5 @@
 """
-logger.py — Centralised logging for the Local IDP Agent.
+logger.py — Centralised logging for the payment exception agent.
 
 Writes to both console (INFO+) and a rotating log file (DEBUG+).
 Import get_logger() in any module that needs logging.
@@ -18,7 +18,7 @@ LOG_FILE = LOGS_DIR / "agent.log"
 def _setup() -> logging.Logger:
     LOGS_DIR.mkdir(exist_ok=True)
 
-    logger = logging.getLogger("desktop_organiser")
+    logger = logging.getLogger("local_payment_agent")
 
     if logger.handlers:
         return logger  # already configured — don't add duplicate handlers
@@ -50,10 +50,10 @@ def _setup() -> logging.Logger:
 
 def get_logger(name: str = "") -> logging.Logger:
     """
-    Return a child logger under 'desktop_organiser'.
+    Return a child logger under 'local_payment_agent'.
     Call once at module level:  log = get_logger(__name__)
     """
     _setup()
     if name:
-        return logging.getLogger(f"desktop_organiser.{name}")
-    return logging.getLogger("desktop_organiser")
+        return logging.getLogger(f"local_payment_agent.{name}")
+    return logging.getLogger("local_payment_agent")

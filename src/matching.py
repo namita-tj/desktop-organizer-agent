@@ -1,7 +1,7 @@
 """
 matching.py — Link invoices to the bank-statement payments that settled them.
 
-Deterministic, so it works without any model; the corpus and action agents use it as a tool.
+Deterministic, so it works without any model and is available in the payments report.
 
 * **paid**: a debit of exactly the invoice total whose text names the vendor or the
   invoice number

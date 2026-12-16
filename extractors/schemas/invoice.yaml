@@ -3,11 +3,11 @@ doc_type: invoice
 title: Invoice
 
 fields:
-  vendor:       {type: text, from_headers: true, question: "Who is the vendor or supplier?"}
-  invoice_id:   {type: text, required: true, from_headers: true, question: "What is the invoice number?"}
-  total_amount: {type: money, required: true, question: "What is the total amount due?"}
+  vendor:       {type: text, from_headers: true}
+  invoice_id:   {type: text, required: true, from_headers: true}
+  total_amount: {type: money, required: true}
   vat_rate:     {type: percent}
-  due_date:     {type: text, from_headers: true, question: "What is the payment due date?"}
+  due_date:     {type: text, from_headers: true}
   currency:     {type: currency}
   net_amount:   {type: money}
   vat_amount:   {type: money, percent_to: vat_rate}   # "VAT 19%" also gives the rate

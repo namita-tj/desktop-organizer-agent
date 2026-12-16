@@ -1,5 +1,5 @@
 """
-engine.py — Schema-driven, table-grounded extraction for any document type.
+engine.py — Schema-driven, table-grounded extraction for payment documents.
 
 A document type is a YAML file in ``extractors/schemas/``. It names:
 
@@ -8,12 +8,12 @@ A document type is a YAML file in ``extractors/schemas/``. It names:
   ("Subtotal" -> net_amount, "Closing balance" -> closing_balance),
 * **line items**: column roles and the words that identify them (Qty, Debit, Lohnart ...),
 * **checks**: named arithmetic rules registered in ``CHECKS`` (net + VAT = total,
-  opening + credits - debits = closing, gross - deductions = net ...),
+  opening + credits - debits = closing),
 * **validators** and **derivations**: named business rules and computed fields.
 
-The engine reads the tables that table-rag (or the DOCX/XLSX/CSV readers) produced,
-fills the fields with provenance, merges values found in the text, optionally asks
-table-rag for missing fields, runs the checks and decides whether a human must review.
+The engine reads tables produced by table-rag (or the DOCX/XLSX/CSV readers), fills the
+fields with provenance, merges values found in the text, runs the checks and decides
+whether a human must review.
 Adding a document type means writing a schema; only a genuinely new kind of
 arithmetic needs a new check function.
 """
@@ -32,10 +32,8 @@ from src.tables import provenance
 SCHEMA_DIR = Path(__file__).parent / "schemas"
 
 # How much each kind of evidence is trusted.
-CONFIDENCE = {"table": 0.95, "table-rag": 0.85, "derived": 0.8, "regex": 0.7, "llm": 0.6, "human": 1.0}
+CONFIDENCE = {"table": 0.95, "derived": 0.8, "regex": 0.7, "llm": 0.6, "human": 1.0}
 REVIEW_CONFIDENCE = 0.65
-
-AskFn = Callable[[str, str], Optional[dict]]
 
 
 # ── value parsing ──────────────────────────────────────────────────────────────
@@ -93,7 +91,6 @@ class FieldSpec:
     name: str
     type: str = "text"
     required: bool = False
-    question: str | None = None
     text_patterns: list[re.Pattern] = field(default_factory=list)
     percent_to: str | None = None  # a percentage printed in this field's label, e.g. "VAT 19%"
     from_headers: bool = False  # may be read from a header-style table: | Invoice No | Date |
@@ -153,7 +150,6 @@ def _schema_from_dict(data: dict) -> DocSchema:
             name=name,
             type=spec.get("type", "text"),
             required=bool(spec.get("required", False)),
-            question=spec.get("question"),
             text_patterns=[re.compile(p, re.IGNORECASE) for p in spec.get("text_patterns", [])],
             percent_to=spec.get("percent_to"),
             from_headers=bool(spec.get("from_headers", False)),
@@ -427,13 +423,6 @@ def check_invoice_totals(fields: dict, items: list[dict]) -> list[dict]:
     return out
 
 
-def check_items_equal_total(fields: dict, items: list[dict]) -> list[dict]:
-    items_sum, total = _sum(items, "amount"), fields.get("total_amount")
-    if items_sum is None or total is None:
-        return []
-    return [_check("items = total", items_sum, total, max(0.02, 0.01 * len(items)))]
-
-
 def check_bank_balance(fields: dict, items: list[dict]) -> list[dict]:
     out = []
     opening, closing = fields.get("opening_balance"), fields.get("closing_balance")
@@ -457,15 +446,6 @@ def check_bank_balance(fields: dict, items: list[dict]) -> list[dict]:
             out.append(result)  # only the breaks; a long statement would otherwise list every row
         running = item["balance"]
     return out
-
-
-def check_payslip(fields: dict, items: list[dict]) -> list[dict]:
-    gross, net, deductions = fields.get("gross_pay"), fields.get("net_pay"), fields.get("total_deductions")
-    if deductions is None:
-        deductions = _sum([i for i in items if i.get("kind") == "deduction"], "amount")
-    if None in (gross, net, deductions):
-        return []
-    return [_check("gross - deductions = net", gross - abs(deductions), net, 0.02)]
 
 
 def validate_iban(fields: dict) -> list[str]:
@@ -495,27 +475,15 @@ def derive_total_from_items(fields: dict, items: list[dict], sources: dict) -> N
             sources["total_amount"] = {"method": "derived", "from": ["line_items"]}
 
 
-def derive_deduction_kind(fields: dict, items: list[dict], sources: dict) -> None:
-    """Payslip lines: tax and social-insurance lines are deductions, everything else earnings."""
-    words = r"\b(tax|steuer|lohnsteuer|soli|solidarit|kirchensteuer|insurance|versicherung|kv|rv|av|pv|" \
-            r"pension|rente|health|kranken|pflege|arbeitslosen|deduction|abzug)"
-    for item in items:
-        text = norm(item.get("description"))
-        item["kind"] = "deduction" if re.search(words, text) else "earning"
-
-
 CHECKS: dict[str, Callable[[dict, list[dict]], list[dict]]] = {
     "line_arithmetic": check_line_arithmetic,
     "invoice_totals": check_invoice_totals,
-    "items_equal_total": check_items_equal_total,
     "bank_balance": check_bank_balance,
-    "payslip_net": check_payslip,
 }
 VALIDATORS: dict[str, Callable[[dict], list[str]]] = {"iban": validate_iban}
 DERIVATIONS: dict[str, Callable[[dict, list[dict], dict], None]] = {
     "vat_rate": derive_vat_rate,
     "total_from_items": derive_total_from_items,
-    "deduction_kind": derive_deduction_kind,
 }
 
 
@@ -543,8 +511,7 @@ def run_checks(schema: DocSchema, fields: dict, items: list[dict]) -> list[dict]
     return checks
 
 
-def extract(schema: DocSchema, tables: list[dict], text: str = "", text_fields: dict | None = None,
-            ask_fn: AskFn | None = None) -> dict:
+def extract(schema: DocSchema, tables: list[dict], text: str = "", text_fields: dict | None = None) -> dict:
     """Extract one document of ``schema``'s type from its tables and text."""
     fields: dict[str, Any] = {name: None for name in schema.fields}
     text_values = text_fields if text_fields is not None else scan_text(schema, text)
@@ -571,21 +538,6 @@ def extract(schema: DocSchema, tables: list[dict], text: str = "", text_fields: 
     items = scanned["line_items"]
     for name in schema.derive:
         DERIVATIONS[name](fields, items, sources)
-
-    if ask_fn is not None:
-        for name, spec in schema.fields.items():
-            if fields.get(name) is not None or not spec.question:
-                continue
-            try:
-                result = ask_fn(name, spec.question)
-            except Exception:
-                result = None
-            answer = (result or {}).get("answer", "")
-            value = None if not answer or answer.strip().upper() == "NOT FOUND" else parse_value(spec.type, answer)
-            if value is not None and (result or {}).get("source"):
-                fields[name] = value
-                sources[name] = {"method": "table-rag", "question": spec.question,
-                                 "how": result.get("how"), "source": result.get("source")}
 
     checks = run_checks(schema, fields, items)
     status = _status(checks)

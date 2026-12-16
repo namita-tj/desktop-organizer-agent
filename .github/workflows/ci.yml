@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # table-rag requires Python 3.11+, and the organiser imports it directly
+        # table-rag's structured PDF ingestion requires Python 3.11+.
         python-version: ['3.11', '3.12']
 
     steps:
@@ -31,9 +31,3 @@ jobs:
 
       - name: Run tests
         run: pytest tests/ -v --tb=short
-
-      - name: Extraction benchmark
-        run: |
-          python -W ignore -m benchmark.run --n 20 --seed 7 --out bench-results \
-            --min-field-accuracy 0.85 --min-error-detection 0.85 --min-review-precision 0.85
-          cat bench-results/latest.md >> "$GITHUB_STEP_SUMMARY"

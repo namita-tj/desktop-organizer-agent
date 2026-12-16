@@ -6,12 +6,12 @@ sensitive: true
 
 fields:
   account_holder:   {type: text, from_headers: true}
-  iban:             {type: text, from_headers: true, question: "What is the IBAN of the account?",
+  iban:             {type: text, from_headers: true,
                      text_patterns: ['\bIBAN[:\s]*([A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,4})?)']}
   statement_period: {type: text, from_headers: true}
-  opening_balance:  {type: money, required: true, question: "What is the opening balance?",
+  opening_balance:  {type: money, required: true,
                      text_patterns: ['(?:opening balance|anfangssaldo|alter saldo|alter kontostand)[:\s]*([-−]?[\d.,]+)']}
-  closing_balance:  {type: money, required: true, question: "What is the closing balance?",
+  closing_balance:  {type: money, required: true,
                      text_patterns: ['(?:closing balance|endsaldo|neuer saldo|neuer kontostand)[:\s]*([-−]?[\d.,]+)']}
   total_credits:    {type: money}
   total_debits:     {type: money}

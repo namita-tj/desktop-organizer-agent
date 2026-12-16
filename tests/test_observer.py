@@ -3,7 +3,7 @@ test_observer.py — Tests for observer.py
 """
 
 from pathlib import Path
-from src.observer import observe_desktop
+from src.observer import observe_files
 
 
 def make_fake_desktop(tmp_path) -> Path:
@@ -17,7 +17,7 @@ def test_finds_normal_file(tmp_path):
     desktop = make_fake_desktop(tmp_path)
     (desktop / "resume.pdf").write_text("fake content")
 
-    results = observe_desktop(path=desktop)
+    results = observe_files(path=desktop)
     names = [f["name"] for f in results]
 
     assert "resume.pdf" in names
@@ -29,7 +29,7 @@ def test_skips_hidden_files(tmp_path):
     (desktop / ".hidden_config").touch()
     (desktop / "visible.txt").write_text("visible")
 
-    results = observe_desktop(path=desktop)
+    results = observe_files(path=desktop)
     names = [f["name"] for f in results]
 
     assert ".DS_Store" not in names
@@ -43,7 +43,7 @@ def test_skips_system_files(tmp_path):
     (desktop / "Thumbs.db").touch()
     (desktop / "my_notes.txt").write_text("notes")
 
-    results = observe_desktop(path=desktop)
+    results = observe_files(path=desktop)
     names = [f["name"] for f in results]
 
     assert "desktop.ini" not in names
@@ -56,7 +56,7 @@ def test_skips_directories(tmp_path):
     (desktop / "my_folder").mkdir()
     (desktop / "my_file.txt").write_text("x")
 
-    results = observe_desktop(path=desktop)
+    results = observe_files(path=desktop)
     names = [f["name"] for f in results]
 
     assert "my_folder" not in names
@@ -68,7 +68,7 @@ def test_returns_correct_metadata(tmp_path):
     test_file = desktop / "report.pdf"
     test_file.write_text("hello world")  # 11 bytes
 
-    results = observe_desktop(path=desktop)
+    results = observe_files(path=desktop)
 
     assert len(results) == 1
     f = results[0]
@@ -83,7 +83,7 @@ def test_extension_is_lowercase(tmp_path):
     desktop = make_fake_desktop(tmp_path)
     (desktop / "Photo.JPG").touch()
 
-    results = observe_desktop(path=desktop)
+    results = observe_files(path=desktop)
 
     assert results[0]["extension"] == ".jpg"
 
@@ -91,7 +91,7 @@ def test_extension_is_lowercase(tmp_path):
 def test_empty_desktop_returns_empty_list(tmp_path):
     desktop = make_fake_desktop(tmp_path)
 
-    results = observe_desktop(path=desktop)
+    results = observe_files(path=desktop)
 
     assert results == []
 
@@ -99,7 +99,7 @@ def test_empty_desktop_returns_empty_list(tmp_path):
 def test_nonexistent_desktop_returns_empty_list(tmp_path):
     fake_path = tmp_path / "DoesNotExist"
 
-    results = observe_desktop(path=fake_path)
+    results = observe_files(path=fake_path)
 
     assert results == []
 
@@ -110,7 +110,7 @@ def test_multiple_files_all_returned(tmp_path):
     for name in files:
         (desktop / name).write_text("x")
 
-    results = observe_desktop(path=desktop)
+    results = observe_files(path=desktop)
     names = [f["name"] for f in results]
 
     for name in files:
@@ -127,7 +127,7 @@ def test_mixed_desktop_only_returns_valid_files(tmp_path):
     (desktop / "desktop.ini").touch()
     (desktop / "some_folder").mkdir()
 
-    results = observe_desktop(path=desktop)
+    results = observe_files(path=desktop)
     names = [f["name"] for f in results]
 
     assert "essay.docx" in names
@@ -140,4 +140,4 @@ def test_files_come_back_in_name_order(tmp_path):
     desktop.mkdir()
     for name in ("b.txt", "C.txt", "a_copy.txt", "a.txt"):
         (desktop / name).write_text("x")
-    assert [r["name"] for r in observe_desktop(path=desktop)] == ["a.txt", "a_copy.txt", "b.txt", "C.txt"]
+    assert [r["name"] for r in observe_files(path=desktop)] == ["a.txt", "a_copy.txt", "b.txt", "C.txt"]

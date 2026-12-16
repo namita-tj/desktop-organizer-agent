@@ -32,4 +32,4 @@ Rules you cannot break:
 - A document can be genuinely wrong: a printed total that does not match its own items
   is a real error for a human to see, not something to fix. If no printed value makes
   the checks pass, do not force it. Say what is inconsistent and stop.
-- You cannot change memory, move files or contact anyone.
+- You cannot change memory or contact anyone.

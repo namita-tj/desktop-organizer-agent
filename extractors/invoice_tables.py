@@ -14,10 +14,9 @@ What the invoice schema gives:
    from labelled rows such as "Subtotal | 1,200.00" or "Invoice No | INV-2026-001".
 3. **Reconciliation**: quantity x unit price = amount, line items = net amount,
    net + VAT = total. A mismatch sends the invoice to human review.
-4. **Provenance**: every field records whether it came from a table row, a table-rag
-   answer, the regex, a derivation or a human. When regex and table disagree, the table
-   value wins and the disagreement is recorded.
-5. **Fallback**: fields still missing can be asked of the document through table-rag.
+4. **Provenance**: every field records whether it came from a table row, the regex,
+   a derivation or a human. When regex and table disagree, the table value wins and the
+   disagreement is recorded.
 """
 
 from __future__ import annotations
@@ -27,7 +26,7 @@ from typing import Optional
 from pydantic import BaseModel, Field
 
 from extractors import engine
-from extractors.engine import AskFn, parse_money, parse_percent  # noqa: F401  (re-exported)
+from extractors.engine import parse_money, parse_percent  # noqa: F401  (re-exported)
 
 INVOICE_FIELDS = ("vendor", "invoice_id", "total_amount", "vat_rate", "due_date", "currency", "iban")
 CONFIDENCE = engine.CONFIDENCE
@@ -124,9 +123,9 @@ def _invoice_shape(record: dict) -> dict:
     }
 
 
-def build_invoice_record(regex_fields: dict, tables: list[dict], ask_fn: AskFn | None = None) -> dict:
+def build_invoice_record(regex_fields: dict, tables: list[dict]) -> dict:
     """Merge regex fields with table evidence, reconcile, and decide whether a human must review."""
-    record = engine.extract(schema(), tables, text_fields=dict(regex_fields), ask_fn=ask_fn)
+    record = engine.extract(schema(), tables, text_fields=dict(regex_fields))
     return _invoice_shape(record)
 
 

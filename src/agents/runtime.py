@@ -259,7 +259,7 @@ def _call_tool(spec: AgentSpec, ctx: AgentContext, name: str | None, args: dict)
         return f"error: {exc}"
 
 
-# ── a model for tests and demos ────────────────────────────────────────────────
+# ── test model ─────────────────────────────────────────────────────────────────
 
 class ScriptedModel:
     """Replays prepared replies: each item is an AIMessage, or a function of the messages so far."""

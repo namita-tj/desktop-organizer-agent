@@ -388,6 +388,7 @@ def run_agent(
 
     print(f"Found {len(observations)} file(s).\n")
     action_log = []
+    organised_root = Path(scan_path) / "Organised" if scan_path else None
 
     for file_obs in observations:
         result = classify_file(file_obs)
@@ -454,7 +455,8 @@ def run_agent(
                 ask_for_feedback(file_obs, result)
             continue
 
-        action_result = act(file_obs, category, dry_run=dry_run, classification=result)
+        action_result = act(file_obs, category, dry_run=dry_run, classification=result,
+                            organised_root=organised_root)
         action_log.append(action_result)
         _record_extraction(file_obs, result, action_result)
         _learn(file_obs, result, memory)

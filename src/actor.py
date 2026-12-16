@@ -111,7 +111,8 @@ def act(
     file_obs: dict,
     category: str,
     dry_run: bool = True,
-    classification: dict | None = None
+    classification: dict | None = None,
+    organised_root: Path | str | None = None,
 ) -> dict:
     """
     Move a file into Organised/<category>/ and write to audit log.
@@ -128,7 +129,8 @@ def act(
         }
     """
     source = Path(file_obs["path"])
-    destination_dir = ORGANISED_ROOT / category
+    organised_root = Path(organised_root) if organised_root is not None else ORGANISED_ROOT
+    destination_dir = organised_root / category
     destination = destination_dir / file_obs["name"]
 
     result = {
@@ -138,7 +140,7 @@ def act(
     }
 
     # Skip files already inside Organised/
-    if ORGANISED_ROOT in source.parents:
+    if organised_root in source.parents:
         result.update({"action": "skipped", "message": "Already organised"})
         _write_audit(_build_audit_entry(
             "skipped", file_obs, category, source, None, classification,

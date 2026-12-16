@@ -62,6 +62,16 @@ def test_moved_invoice_has_table_fields_check_and_index(env):
     assert log[0]["trigger"] == "auto"
 
 
+def test_custom_scan_path_organises_files_inside_that_path(env):
+    scan_path = env["pdf"].parent
+    main.run_agent(scan_path=str(scan_path), dry_run=False, auto_index=False)
+
+    entry = _audit(env)[0]
+    assert entry["destination"] == str(
+        scan_path / "Organised" / "Documents" / env["pdf"].name
+    )
+
+
 def test_dry_run_records_but_does_not_index(env):
     main.run_agent(dry_run=True, table_rag_db=env["db"])
     assert env["indexed"] == []

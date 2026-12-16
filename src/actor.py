@@ -220,11 +220,20 @@ def undo_last_run() -> list[dict]:
     with open(MOVES_LOG, "r", encoding="utf-8") as f:
         entries = [json.loads(line) for line in f if line.strip()]
 
-    # Only undo successful moves
-    moves = [e for e in entries if e["action"] == "moved"]
+    # Ignore moves already restored; a conflict has no "undone" entry and stays pending.
+    undone_moves = {
+        (entry.get("run_id"), entry.get("destination"))
+        for entry in entries
+        if entry.get("action") == "undone"
+    }
+    moves = [
+        entry for entry in entries
+        if entry.get("action") == "moved"
+        and (entry.get("run_id"), entry.get("source")) not in undone_moves
+    ]
 
     if not moves:
-        print("  No moves found in log — nothing to undo.")
+        print("  No moves left to undo.")
         return restored
 
     latest_move = moves[-1]

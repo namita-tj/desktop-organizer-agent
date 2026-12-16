@@ -191,6 +191,24 @@ class TestAlreadyOrganised:
 
 class TestUndo:
 
+    def test_two_undos_restore_latest_then_previous_run(self, desktop, pdf_file):
+        source = __import__("pathlib").Path(pdf_file["path"])
+        act(pdf_file, "Documents", dry_run=False, run_id="first-run")
+
+        second_source = source.parent / "other.pdf"
+        second_source.write_text("second document")
+        second_obs = {**pdf_file, "name": second_source.name, "path": str(second_source)}
+        act(second_obs, "Documents", dry_run=False, run_id="second-run")
+
+        latest_restored = undo_last_run()
+        assert [entry["name"] for entry in latest_restored] == [second_source.name]
+        assert not source.exists()
+        assert second_source.read_text() == "second document"
+
+        previous_restored = undo_last_run()
+        assert [entry["name"] for entry in previous_restored] == [source.name]
+        assert source.read_text() == "fake pdf content"
+
     def test_undo_restores_run_across_different_minutes(self, desktop, pdf_file):
         source = __import__("pathlib").Path(pdf_file["path"])
         second_source = source.parent / "other.pdf"

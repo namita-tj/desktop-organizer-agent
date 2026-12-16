@@ -230,7 +230,7 @@ def undo_last_run() -> list[dict]:
     print(f"\n── Undoing {len(last_run)} move(s) ──────────────")
 
     undone = 0
-    failed = 0
+    not_restored = 0
 
     for entry in reversed(last_run):
         source = Path(entry["destination"])   # where it was moved TO
@@ -238,7 +238,13 @@ def undo_last_run() -> list[dict]:
 
         if not source.exists():
             print(f"  ✗ Can't find {source.name} — skipping")
-            failed += 1
+            not_restored += 1
+            continue
+
+        if destination.exists() or destination.is_symlink():
+            print(f"  ⚠ Not restored: {entry['name']} — original path already exists: {destination}; "
+                  f"organised copy remains at: {source}")
+            not_restored += 1
             continue
 
         try:
@@ -261,9 +267,9 @@ def undo_last_run() -> list[dict]:
 
         except Exception as e:
             print(f"  ✗ Failed to restore {source.name}: {e}")
-            failed += 1
+            not_restored += 1
 
-    print(f"\n  Restored: {undone}  Failed: {failed}")
+    print(f"\n  Restored: {undone}  Not restored: {not_restored}")
     print("─────────────────────────────────────────\n")
     return restored
 

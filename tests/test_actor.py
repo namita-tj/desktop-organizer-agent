@@ -18,7 +18,7 @@ import json
 
 import pytest
 from unittest.mock import patch
-from src.actor import act, summarise_actions
+from src.actor import act, summarise_actions, undo_last_run
 
 
 # ── Fixtures ───────────────────────────────────────────────────────────────────
@@ -187,6 +187,52 @@ class TestAlreadyOrganised:
         result = act(file_obs, "Documents", dry_run=False)
         assert result["action"] == "skipped"
         assert already_there.exists()  # not moved
+
+
+class TestUndo:
+
+    def test_undo_conflict_leaves_both_files_unchanged(self, desktop, pdf_file):
+        source = __import__("pathlib").Path(pdf_file["path"])
+        original_content = source.read_text()
+        act(pdf_file, "Documents", dry_run=False)
+        organised_copy = desktop[1] / "Documents" / source.name
+        source.write_text("replacement file")
+
+        restored = undo_last_run()
+
+        assert source.exists()
+        assert source.read_text() == "replacement file"
+        assert organised_copy.exists()
+        assert organised_copy.read_text() == original_content
+        assert restored == []
+
+    def test_undo_does_not_overwrite_existing_original_file(self, desktop, pdf_file, capsys):
+        source = __import__("pathlib").Path(pdf_file["path"])
+        original_content = source.read_text()
+        act(pdf_file, "Documents", dry_run=False)
+        source.write_text("replacement file")
+
+        other_source = source.parent / "other.pdf"
+        other_source.write_text("another document")
+        other_obs = {**pdf_file, "name": other_source.name, "path": str(other_source)}
+        act(other_obs, "Documents", dry_run=False)
+
+        restored = undo_last_run()
+
+        assert source.read_text() == "replacement file"
+        assert (desktop[1] / "Documents" / source.name).read_text() == original_content
+        assert other_source.read_text() == "another document"
+        assert [entry["name"] for entry in restored] == ["other.pdf"]
+
+        audit = [json.loads(line) for line in (desktop[0] / "moves.log").read_text().splitlines()]
+        assert not any(entry["action"] == "undone" and entry["name"] == source.name for entry in audit)
+        assert any(entry["action"] == "undone" and entry["name"] == other_source.name for entry in audit)
+
+        output = capsys.readouterr().out
+        assert source.name in output
+        assert str(source) in output
+        assert str(desktop[1] / "Documents" / source.name) in output
+        assert "Restored: 1  Not restored: 1" in output
 
 
 # ── Error handling ─────────────────────────────────────────────────────────────
